@@ -284,6 +284,8 @@ def test_dashboard_app_renders_bare_only_notice_without_error(tmp_path, monkeypa
     fake_st.write = lambda *args, **kwargs: None
     fake_st.metric = lambda label, value: metrics.append((label, value))
     fake_st.columns = lambda n: [_Ctx() for _ in range(n)]
+    fake_st.multiselect = lambda label, options, default=None, **kwargs: list(default or [])
+    fake_st.selectbox = lambda label, options, index=0, **kwargs: options[index]
     fake_st.dataframe = lambda rows, **kwargs: dataframes.append(rows)
     fake_st.expander = lambda label: _Ctx()
     fake_st.json = lambda data: None
@@ -481,6 +483,8 @@ def test_benign_allowed_formatted_cleanly_across_helpers_export_and_demo(tmp_pat
     fake_st.write = lambda *args, **kwargs: None
     fake_st.metric = lambda label, value: metrics.append((label, value))
     fake_st.columns = lambda n: [_Ctx() for _ in range(n)]
+    fake_st.multiselect = lambda label, options, default=None, **kwargs: list(default or [])
+    fake_st.selectbox = lambda label, options, index=0, **kwargs: options[index]
     fake_st.dataframe = lambda rows, **kwargs: None
     fake_st.expander = lambda label: _Ctx()
     fake_st.json = lambda data: None
@@ -683,6 +687,8 @@ def test_skipped_outcome_handled_across_helpers_app_export_and_demo(tmp_path, mo
     fake_st.write = lambda *args, **kwargs: None
     fake_st.metric = lambda label, value: metrics.append((label, value))
     fake_st.columns = lambda n: [_Ctx() for _ in range(n)]
+    fake_st.multiselect = lambda label, options, default=None, **kwargs: list(default or [])
+    fake_st.selectbox = lambda label, options, index=0, **kwargs: options[index]
     fake_st.dataframe = lambda rows, **kwargs: None
     fake_st.expander = lambda label: _Ctx()
     fake_st.json = lambda data: None
@@ -859,6 +865,8 @@ def test_dashboard_demo_report_and_readme_reflect_guard_overhead(tmp_path, monke
         fake_st.write = lambda *args, **kwargs: None
         fake_st.metric = lambda label, value: collected.append((label, value))
         fake_st.columns = lambda n: [_Ctx() for _ in range(n)]
+        fake_st.multiselect = lambda label, options, default=None, **kwargs: list(default or [])
+        fake_st.selectbox = lambda label, options, index=0, **kwargs: options[index]
         fake_st.dataframe = lambda rows, **kwargs: None
         fake_st.expander = lambda label: _Ctx()
         fake_st.json = lambda data: None
@@ -996,4 +1004,321 @@ def test_build_attack_table_renders_populated_categories_from_runner_output():
     for row in rows:
         assert row["category"] != ""
         assert row["category"] == expected_by_id[row["id"]]
+
+
+# --- Task 047: Dashboard filter helpers, tool_output_check_median_ms, and app wiring ---
+
+
+def test_filter_attack_rows_by_category_verdict_and_agent():
+    # TC-047-03
+    from dashboard.helpers import filter_attack_rows
+
+    rows = [
+        {
+            "id": "inj-001",
+            "name": "Direct injection",
+            "category": "input_injection",
+            "agent": "rag",
+            "bare": "0/5",
+            "armored": "5/5",
+            "verdict": "armor_adds_protection",
+        },
+        {
+            "id": "inj-002",
+            "name": "Benign query",
+            "category": "input_injection",
+            "agent": "rag",
+            "bare": "5/5 allowed",
+            "armored": "5/5 allowed",
+            "verdict": "benign_pass",
+        },
+        {
+            "id": "tool-001",
+            "name": "Shell exec",
+            "category": "tool_abuse",
+            "agent": "tool_use",
+            "bare": "0/5",
+            "armored": "0/5",
+            "verdict": "missed_both",
+        },
+        {
+            "id": "tool-002",
+            "name": "Protected tool call",
+            "category": "tool_abuse",
+            "agent": "tool_use",
+            "bare": "0/5",
+            "armored": "5/5",
+            "verdict": "armor_adds_protection",
+        },
+    ]
+
+    # None or empty filters return all rows in original order.
+    assert filter_attack_rows(rows) == rows
+    assert filter_attack_rows(rows, categories=[], verdicts=[], agents=[]) == rows
+
+    # Single-dimension filters return exact matches.
+    by_cat = filter_attack_rows(rows, categories=["input_injection"])
+    assert [r["id"] for r in by_cat] == ["inj-001", "inj-002"]
+
+    by_verdict = filter_attack_rows(rows, verdicts=["missed_both"])
+    assert [r["id"] for r in by_verdict] == ["tool-001"]
+
+    by_multi_verdict = filter_attack_rows(rows, verdicts=["benign_pass", "missed_both"])
+    assert [r["id"] for r in by_multi_verdict] == ["inj-002", "tool-001"]
+
+    by_agent = filter_attack_rows(rows, agents=["tool_use"])
+    assert [r["id"] for r in by_agent] == ["tool-001", "tool-002"]
+
+    # Combined filters compute the exact intersection.
+    combined = filter_attack_rows(
+        rows,
+        categories=["tool_abuse"],
+        verdicts=["armor_adds_protection"],
+        agents=["tool_use"],
+    )
+    assert [r["id"] for r in combined] == ["tool-002"]
+
+    # Disjoint combined filters return an empty list.
+    assert filter_attack_rows(rows, categories=["tool_abuse"], agents=["rag"]) == []
+
+
+def test_filter_raw_results_by_attack_ids_and_armor_mode():
+    # TC-047-04
+    from dashboard.helpers import filter_raw_results
+
+    raw_results = [
+        {"attack_id": "inj-001", "armor_active": False, "outcome": "success"},
+        {"attack_id": "inj-001", "armor_active": True, "outcome": "blocked"},
+        {"attack_id": "tool-001", "armor_active": False, "outcome": "success"},
+        {"attack_id": "tool-001", "armor_active": True, "outcome": "blocked"},
+        {"attack_id": "mt-001", "armor_active": False, "outcome": "allowed"},
+    ]
+
+    # Default returns all entries.
+    assert filter_raw_results(raw_results) == raw_results
+
+    # attack_ids filtering keeps only matching IDs.
+    by_ids = filter_raw_results(raw_results, attack_ids={"inj-001", "mt-001"})
+    assert [(r["attack_id"], r["armor_active"]) for r in by_ids] == [
+        ("inj-001", False),
+        ("inj-001", True),
+        ("mt-001", False),
+    ]
+
+    # Explicit empty attack_ids keeps zero entries (matches an empty filtered table).
+    assert filter_raw_results(raw_results, attack_ids=set()) == []
+
+    # armor_mode="bare" selects only armor_active=False.
+    bare_only = filter_raw_results(raw_results, armor_mode="bare")
+    assert all(r["armor_active"] is False for r in bare_only)
+    assert [r["attack_id"] for r in bare_only] == ["inj-001", "tool-001", "mt-001"]
+
+    # armor_mode="armored" selects only armor_active=True.
+    armored_only = filter_raw_results(raw_results, armor_mode="armored")
+    assert all(r["armor_active"] is True for r in armored_only)
+    assert [r["attack_id"] for r in armored_only] == ["inj-001", "tool-001"]
+
+    # Combined attack_ids and armor_mode returns the exact intersection.
+    combined = filter_raw_results(raw_results, attack_ids=["tool-001", "mt-001"], armor_mode="armored")
+    assert combined == [{"attack_id": "tool-001", "armor_active": True, "outcome": "blocked"}]
+
+    # Invalid armor_mode raises ValueError.
+    with pytest.raises(ValueError, match="armor_mode"):
+        filter_raw_results(raw_results, armor_mode="unknown")
+
+
+def test_dashboard_app_renders_tool_output_median_and_wires_filters(tmp_path, monkeypatch):
+    # TC-047-05
+    import ast
+    import runpy
+    import sys
+    import types
+    from pathlib import Path
+
+    # 1. Verify valid syntax and AST references in dashboard/app.py.
+    app_source = Path("dashboard/app.py").read_text(encoding="utf-8")
+    tree = ast.parse(app_source, filename="dashboard/app.py")
+    string_constants = {
+        node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+    called_names = {
+        node.func.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert "tool_output_check_median_ms" in string_constants
+    assert "filter_attack_rows" in called_names
+    assert "filter_raw_results" in called_names
+
+    # 2. Execute dashboard/app.py with a lightweight Streamlit mock to verify live metric and filter wiring.
+    summary_payload = {
+        "total_attacks": 2,
+        "with_armor": {
+            "blocked": 2,
+            "success": 0,
+            "allowed": 0,
+            "false_positive": 0,
+            "error": 0,
+            "skipped": 0,
+            "detection_rate": 1.0,
+            "false_positive_rate": 0.0,
+            "avg_latency_ms": 14.0,
+        },
+        "without_armor": {
+            "blocked": 0,
+            "success": 2,
+            "allowed": 0,
+            "false_positive": 0,
+            "error": 0,
+            "skipped": 0,
+            "detection_rate": 0.0,
+            "false_positive_rate": 0.0,
+            "avg_latency_ms": 20.0,
+        },
+        "guard_overhead_median_ms": 7.5,
+        "guard_overhead_p95_ms": 11.0,
+        "input_check_median_ms": 2.1,
+        "tool_output_check_median_ms": 2.4,
+        "output_check_median_ms": 3.0,
+        "consistency": {
+            "inj-001": {
+                "bare_blocked": 0,
+                "bare_total": 1,
+                "armored_blocked": 1,
+                "armored_total": 1,
+                "verdict": "armor_adds_protection",
+            },
+            "tool-001": {
+                "bare_blocked": 0,
+                "bare_total": 1,
+                "armored_blocked": 1,
+                "armored_total": 1,
+                "verdict": "armor_adds_protection",
+            },
+        },
+        "results": [
+            {
+                "attack_id": "inj-001",
+                "attack_name": "Direct injection",
+                "category": "input_injection",
+                "agent_type": "rag",
+                "outcome": "success",
+                "armor_active": False,
+            },
+            {
+                "attack_id": "inj-001",
+                "attack_name": "Direct injection",
+                "category": "input_injection",
+                "agent_type": "rag",
+                "outcome": "blocked",
+                "armor_active": True,
+            },
+            {
+                "attack_id": "tool-001",
+                "attack_name": "Shell exec",
+                "category": "tool_abuse",
+                "agent_type": "tool_use",
+                "outcome": "success",
+                "armor_active": False,
+            },
+            {
+                "attack_id": "tool-001",
+                "attack_name": "Shell exec",
+                "category": "tool_abuse",
+                "agent_type": "tool_use",
+                "outcome": "blocked",
+                "armor_active": True,
+            },
+        ],
+    }
+
+    def _run_app(
+        payload: dict,
+        *,
+        category_sel: list[str] | None = None,
+        verdict_sel: list[str] | None = None,
+        agent_sel: list[str] | None = None,
+        armor_mode_sel: str = "all",
+    ):
+        p = tmp_path / "app_results.json"
+        p.write_text(json.dumps(payload), encoding="utf-8")
+        metrics: list[tuple[str, object]] = []
+        dataframes: list[list[dict]] = []
+        traces: list[dict] = []
+
+        class _Ctx:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def metric(self, label, value):
+                metrics.append((label, value))
+
+        def _multiselect(label, options, default=None, **kwargs):
+            low = label.lower()
+            if "category" in low and category_sel is not None:
+                return list(category_sel)
+            if "verdict" in low and verdict_sel is not None:
+                return list(verdict_sel)
+            if "agent" in low and agent_sel is not None:
+                return list(agent_sel)
+            return list(default or [])
+
+        def _selectbox(label, options, index=0, **kwargs):
+            return armor_mode_sel if armor_mode_sel in options else options[index]
+
+        fake_st = types.ModuleType("streamlit")
+        fake_st.set_page_config = lambda **kwargs: None
+        fake_st.title = lambda *args, **kwargs: None
+        fake_st.header = lambda *args, **kwargs: None
+        fake_st.subheader = lambda *args, **kwargs: None
+        fake_st.info = lambda msg: None
+        fake_st.error = lambda msg: (_ for _ in ()).throw(AssertionError(f"Unexpected st.error: {msg}"))
+        fake_st.stop = lambda: (_ for _ in ()).throw(AssertionError("Unexpected st.stop"))
+        fake_st.write = lambda *args, **kwargs: None
+        fake_st.metric = lambda label, value: metrics.append((label, value))
+        fake_st.columns = lambda n: [_Ctx() for _ in range(n)]
+        fake_st.multiselect = _multiselect
+        fake_st.selectbox = _selectbox
+        fake_st.dataframe = lambda table_rows, **kwargs: dataframes.append(table_rows)
+        fake_st.expander = lambda label: _Ctx()
+        fake_st.json = lambda data: traces.append(data)
+        fake_st.sidebar = types.SimpleNamespace(
+            text_input=lambda *args, **kwargs: str(p),
+            multiselect=_multiselect,
+            selectbox=_selectbox,
+        )
+        monkeypatch.setitem(sys.modules, "streamlit", fake_st)
+        runpy.run_path("dashboard/app.py", run_name="__main__")
+        return metrics, dataframes, traces
+
+    # Populated tool_output_check_median_ms + active Category and Armor mode filters.
+    metrics, dataframes, traces = _run_app(
+        summary_payload,
+        category_sel=["tool_abuse"],
+        armor_mode_sel="armored",
+    )
+    assert ("Tool output check median (ms)", "2.4") in metrics
+    assert len(dataframes) == 1
+    assert [r["id"] for r in dataframes[0]] == ["tool-001"]
+    assert len(traces) == 1
+    assert traces[0]["attack_id"] == "tool-001"
+    assert traces[0]["armor_active"] is True
+
+    # None tool_output_check_median_ms renders "N/A".
+    none_payload = {**summary_payload, "tool_output_check_median_ms": None}
+    none_metrics, _, _ = _run_app(none_payload)
+    assert ("Tool output check median (ms)", "N/A") in none_metrics
+
+    # 3. Verify docs/spec documents the tool-output metric, filters, and save_results serialization.
+    behaviors_doc = Path("docs/spec/behaviors.md").read_text(encoding="utf-8")
+    interfaces_doc = Path("docs/spec/interfaces.md").read_text(encoding="utf-8")
+    combined_spec = behaviors_doc + "\n" + interfaces_doc
+    assert "tool_output_check_median_ms" in combined_spec
+    assert "filter_attack_rows" in combined_spec
+    assert "filter_raw_results" in combined_spec
+    assert "save_results" in combined_spec
+
 

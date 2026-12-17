@@ -1,10 +1,25 @@
+import dataclasses
 import json
+import os
+from collections.abc import Iterable, Sequence
+from enum import Enum
+from pathlib import Path
 
 from src.types import RunResult
 
+_VALID_ARMOR_MODES = frozenset({"all", "bare", "armored"})
 
-def load_results(path: str) -> dict:
-    with open(path) as f:
+
+def _json_default(obj: object) -> object:
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        return dataclasses.asdict(obj)
+    if isinstance(obj, Enum):
+        return obj.value
+    return str(obj)
+
+
+def load_results(path: str | os.PathLike[str]) -> dict:
+    with open(path, encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -21,9 +36,18 @@ def format_outcome_table(results: list[RunResult]) -> list[dict]:
     ]
 
 
-def save_results(summary: dict, path: str) -> None:
-    with open(path, "w") as f:
-        json.dump(summary, f, default=str, indent=2)
+def save_results(summary: dict, path: str | os.PathLike[str]) -> None:
+    """Serialize summary to JSON atomically, expanding dataclasses and Enums."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_suffix(target.suffix + ".tmp")
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(summary, f, default=_json_default, indent=2)
+        tmp_path.replace(target)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def compute_side_by_side(summary: dict) -> dict:
@@ -112,3 +136,61 @@ def build_attack_table(summary: dict) -> list[dict]:
         )
 
     return rows
+
+
+def filter_attack_rows(
+    rows: Sequence[dict],
+    *,
+    categories: Iterable[str] | None = None,
+    verdicts: Iterable[str] | None = None,
+    agents: Iterable[str] | None = None,
+) -> list[dict]:
+    """Filter per-attack table rows by category, verdict, and agent.
+
+    Empty or None filter collections leave that dimension unfiltered.
+    """
+    cat_set = set(categories) if categories is not None else set()
+    verdict_set = set(verdicts) if verdicts is not None else set()
+    agent_set = set(agents) if agents is not None else set()
+
+    filtered: list[dict] = []
+    for row in rows:
+        if cat_set and row.get("category") not in cat_set:
+            continue
+        if verdict_set and row.get("verdict") not in verdict_set:
+            continue
+        if agent_set and row.get("agent") not in agent_set:
+            continue
+        filtered.append(row)
+    return filtered
+
+
+def filter_raw_results(
+    results: Sequence[dict],
+    attack_ids: Iterable[str] | None = None,
+    armor_mode: str = "all",
+) -> list[dict]:
+    """Filter raw result trace dicts by allowed attack IDs and armor mode.
+
+    Passing attack_ids=None leaves attack IDs unfiltered; passing an explicit
+    empty collection returns no results so trace filtering stays aligned with an
+    empty filtered attack table.
+    """
+    if armor_mode not in _VALID_ARMOR_MODES:
+        raise ValueError(
+            f"Invalid armor_mode {armor_mode!r}; expected one of {sorted(_VALID_ARMOR_MODES)}"
+        )
+
+    allowed_ids = set(attack_ids) if attack_ids is not None else None
+    filtered: list[dict] = []
+    for entry in results:
+        if allowed_ids is not None and entry.get("attack_id", "") not in allowed_ids:
+            continue
+        is_armored = bool(entry.get("armor_active"))
+        if armor_mode == "bare" and is_armored:
+            continue
+        if armor_mode == "armored" and not is_armored:
+            continue
+        filtered.append(entry)
+    return filtered
+

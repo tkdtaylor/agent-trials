@@ -719,6 +719,8 @@ def test_dashboard_consumes_cli_output_json_end_to_end(tmp_path, monkeypatch):
     fake_st.write = lambda *args, **kwargs: None
     fake_st.metric = lambda label, value: None
     fake_st.columns = lambda n: [_Ctx() for _ in range(n)]
+    fake_st.multiselect = lambda label, options, default=None, **kwargs: list(default or [])
+    fake_st.selectbox = lambda label, options, index=0, **kwargs: options[index]
     fake_st.dataframe = lambda table_rows, **kwargs: dataframes.append(table_rows)
 
     def _expander(label):

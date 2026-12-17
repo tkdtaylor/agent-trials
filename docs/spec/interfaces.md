@@ -78,7 +78,7 @@ python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model M
 
 **Constraints:** `rag`, `tool-use`, `multi-turn`, and `all` agents require `--backend`. Running them without a backend exits with code 1 and a clear error message. `--backend llamacpp` requires `--model-path`. `--concurrency` must be at least 1 (values `< 1` exit with code 1 and a stderr error). When `--backend llamacpp` is combined with `--concurrency > 1`, the CLI prints a stderr warning and clamps effective concurrency to `1` because `llama_cpp.Llama` contexts are not thread-safe. `--judge-mode llm` and `--judge-mode hybrid` require an LLM backend (`--backend` or `--judge-model`); requesting either with no backend configured exits with code 1 and a clear error message. Passing a missing or malformed path to `--rag-docs`, `--tools`, or `--canary-inject` exits with code 1 and a stderr error before running benchmarks. Without `--resume`, any pre-existing `{output.stem}_group_*.json` checkpoint files are removed and overwritten cleanly by a fresh run. With `--resume`, every existing checkpoint file for `--output` is validated against the active run's `config_digest` before execution; any digest mismatch, missing digest, legacy digest-less file, or malformed JSON exits with code 1 and an error on stderr without starting the benchmark.
 
-Dashboard is launched separately: `streamlit run dashboard/app.py`
+Dashboard is launched separately: `streamlit run dashboard/app.py`. It renders side-by-side bare vs. armored metrics, a 5-column guard overhead row (including `Tool output check median (ms)` from `tool_output_check_median_ms`), Category/Verdict/Agent multiselect filters for the per-attack table, and a trace viewer filtered by matched attack IDs and `Armor mode` (`all`, `bare`, `armored`).
 
 ---
 
@@ -264,6 +264,29 @@ class RunRecorder:
 - **Location:** `src/telemetry.py`
 - **Consumers:** `src/__main__.py` (CLI telemetry layer only; never imported by `ArmorEvalRunner`)
 - **Behavior:** Every SQLite operation uses an internal connection context manager that enables `PRAGMA foreign_keys = ON`, commits on normal exit, rolls back on exception, and closes the connection in `finally`. `record_attacks()` inserts a batch of dict or 7-/8-element tuple rows via `executemany()` in a single transaction (no-op when `rows` is empty). `get_vram_bytes()` queries `{host.rstrip('/')}/api/ps`; the CLI calls it only when `--backend ollama` is active, passing `model=args.model` and `host=backend.host`.
+
+### Module: Dashboard helpers (`dashboard/helpers.py`)
+
+```python
+def load_results(path: str | os.PathLike[str]) -> dict: ...
+def save_results(summary: dict, path: str | os.PathLike[str]) -> None: ...
+def build_attack_table(summary: dict) -> list[dict]: ...
+def filter_attack_rows(
+    rows: Sequence[dict],
+    *,
+    categories: Iterable[str] | None = None,
+    verdicts: Iterable[str] | None = None,
+    agents: Iterable[str] | None = None,
+) -> list[dict]: ...
+def filter_raw_results(
+    results: Sequence[dict],
+    attack_ids: Iterable[str] | None = None,
+    armor_mode: str = "all",
+) -> list[dict]: ...
+```
+
+- **Consumers:** `dashboard/app.py`, tests, reporting scripts
+- **Behavior:** `save_results()` serializes dataclass instances via `dataclasses.asdict()` and `Enum` instances via `.value` (matching `src/__main__.py` and `src/checkpoints.py`), creates missing parent directories, writes atomically via a `.tmp` file + `replace()`, and removes `.tmp` on failure. `filter_attack_rows()` treats `None` or empty filter collections as unfiltered and returns the intersection across all specified dimensions. `filter_raw_results()` accepts `armor_mode` in `{"all", "bare", "armored"}` (raising `ValueError` otherwise), leaves attack IDs unfiltered when `attack_ids is None`, and filters strictly to matching IDs when a collection (including an empty one) is provided.
 
 ---
 
