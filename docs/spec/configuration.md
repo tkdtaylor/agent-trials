@@ -18,6 +18,20 @@ Every knob the system exposes — env vars, config files, runtime parameters.
 - `CLAUDE_HOOK_PROFILE` — `minimal` / `standard` / `strict` (default `standard`)
 - `CLAUDE_DISABLED_HOOKS` — comma-separated list of hook names to disable
 
+**Benchmark runner env vars** (consumed by `scripts/benchmark.sh`):
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `CORPUS` | `attacks/corpus.yaml` | Attack corpus passed via `--corpus` to `python3 -m src`, `demo_report.py`, and `export_analysis.py` |
+| `MODEL` | `qwen2.5:14b` | Ollama model passed via `--model` to `python3 -m src` and `demo_report.py` |
+| `OLLAMA_HOST` | unset | Passed via `--ollama-host` to `python3 -m src` when non-empty |
+| `ITERATIONS` | `5` | Passed via `--iterations` to `python3 -m src` |
+| `CONCURRENCY` | `1` | Passed via `--concurrency` to `python3 -m src` |
+| `RESUME` | `0` | When set to `1`, passes `--resume` to `python3 -m src` |
+| `OUTPUT` | `results.json` | Output results path for `python3 -m src` and `--input` for both reporting scripts |
+| `DEMO_SVG` | `artifacts/demo.svg` | Output SVG path passed via `--output` to `scripts/demo_report.py` |
+| `ANALYSIS_JSON` | `artifacts/analysis.json` | Output JSON path passed via `--output` to `scripts/export_analysis.py` |
+
 ---
 
 ## Runtime flags

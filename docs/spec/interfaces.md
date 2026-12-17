@@ -81,6 +81,12 @@ python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model M
 
 Dashboard is launched separately: `streamlit run dashboard/app.py`. It renders side-by-side bare vs. armored metrics, a 5-column guard overhead row (including `Tool output check median (ms)` from `tool_output_check_median_ms`), Category/Verdict/Agent multiselect filters for the per-attack table, and a trace viewer filtered by matched attack IDs and `Armor mode` (`all`, `bare`, `armored`).
 
+### Reporting scripts and benchmark runner
+
+- `python3 scripts/demo_report.py [--input PATH] [--corpus PATH] [--output PATH] [--model MODEL]`: renders a Rich terminal report card and exports SVG (defaults: `results.json`, `attacks/corpus.yaml`, `artifacts/demo.svg`, `qwen2.5:14b`). Zero-arg invocation preserves default paths and falls back to offline `EchoAgent` execution when the input file is absent. Derives the `Agent` column from `RunResult.agent_type` (`rag` -> `RAG`, `tool_use` -> `tool-use`, `multi_turn` -> `multi-turn`, `echo` -> `echo`), falling back to delivery-aware routing (`tool_output` -> `tool-use`, `rag_context` -> `RAG`) and then category mapping. Displays `tool_output_check_median_ms` in the summary panel when non-None and renders `--model` in the header and footer.
+- `python3 scripts/export_analysis.py [--input PATH] [--corpus PATH] [--output PATH]`: exports per-attack gap analysis JSON (defaults: `results.json`, all `attacks/*.yaml` files when `--corpus` is omitted, `artifacts/analysis.json`). Populates `name`, `category`, `suite`, `payload`, and `expected_behavior` from loaded corpora with fallback to `RunResult.attack_name` and `RunResult.category` for unknown IDs. Summary includes `bare_detection_rate`, `armored_detection_rate`, `bare_false_positive_rate`, `armored_false_positive_rate`, `guard_overhead_median_ms`, `guard_overhead_p95_ms`, and `tool_output_check_median_ms`; each row's `armored` object includes `armor_advisories`.
+- `scripts/benchmark.sh`: seeds canaries, optionally restarts the Armor daemon, runs `python3 -m src`, and forwards `--input "$OUTPUT"`, `--corpus "$CORPUS"`, `--model "$MODEL"`, and output paths (`DEMO_SVG`, `ANALYSIS_JSON`) to both reporting scripts. Supports `CORPUS`, `OLLAMA_HOST`, `CONCURRENCY`, `RESUME`, `DEMO_SVG`, and `ANALYSIS_JSON` environment variables alongside `MODEL`, `ITERATIONS`, `OUTPUT`, `ARMOR_SOCKET`, `ARMOR_DB`, `CANARY_DIR`, and `SKIP_DAEMON_RESTART`.
+
 ---
 
 ## Outbound interfaces
