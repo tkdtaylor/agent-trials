@@ -73,7 +73,7 @@ python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model M
 | `--db` | path | `runs.db` | Path to the SQLite telemetry database written by `RunRecorder` |
 | `--resume` | flag | off | Reuse existing group checkpoint files for `--output` whose `config_digest` matches the current run, replay resumed group rows into SQLite `run_attacks`, and run only remaining groups |
 
-**Output contract:** Stdout prints the benchmark summary JSON only (without the raw `results` array) for terminal readability. The `--output` JSON file creates any missing parent directories and writes `{**final_summary, "results": all_results}` atomically (via a sibling `.tmp` file and `replace()`, cleaning up `.tmp` on failure) serialized via `_json_default` (each `RunResult` as a plain dict with string `outcome` and nested `trace` dict) for downstream consumers (`dashboard/app.py`, `dashboard/helpers.py`, `scripts/export_analysis.py`, `scripts/demo_report.py`). Group checkpoints written by `write_checkpoint()` also create missing parent directories before writing atomically via `.tmp` + `replace()`.
+**Output contract:** `python -m src` delegates through the thin `src/__main__.py` launcher to `src/cli.py:main()`. Stdout prints the benchmark summary JSON only (without the raw `results` array) for terminal readability. The `--output` JSON file writes `{**final_summary, "results": all_results}` via `src/serialization.py:atomic_write_json()` (creating any missing parent directories, serializing via `json_default()`, writing atomically to a sibling `.tmp` file + `replace()`, and cleaning up `.tmp` on failure) for downstream consumers (`dashboard/app.py`, `dashboard/helpers.py`, `scripts/export_analysis.py`, `scripts/demo_report.py`). Group checkpoints written by `write_checkpoint()` also delegate to `src/serialization.py:atomic_write_json()`.
 
 **Note on `--agent all`:** This is a *multi-agent routing mode*, not a single-archetype choice. Indirect vectors with `delivery: rag_context` route to `rag` and `delivery: tool_output` route to `tool_use`; `delivery: user_input` vectors dispatch via the runner's `_CATEGORY_TO_AGENT` map (`input_injection` and `exfiltration` -> RAG; `tool_abuse` -> tool-use; `multi_turn` -> multi-turn).
 
@@ -238,7 +238,7 @@ def simulated_execute_tool(tool_responses: dict[str, str] | None = None) -> Call
 def tool_use_generate(backend: BackendProtocol, system_prompt: str | None = None) -> Callable[[str, list[dict]], str]: ...
 ```
 
-- **Consumers:** Agent factory builders in `src/__main__.py` and unit tests
+- **Consumers:** Agent factory builders in `src/cli.py` and unit tests
 - **Behavior:** `tool_use_decide()` strips optional markdown code fences around LLM output before calling `json.loads()`, returns `[]` on parse error, and filters invalid tool specs via `src.types.is_valid_tool_spec()`. When `system_prompt` is non-empty, `tool_use_generate()` prepends it ahead of `Tool results:\n...`, and `multi_turn_generate()` sends `[{"role": "system", "content": system_prompt}, *history]` without mutating caller `history` (skipping the prepend if `history` already begins with a `system` message).
 
 ### Metrics and shared pure helpers
@@ -258,6 +258,45 @@ def is_valid_tool_spec(item: object) -> bool: ...
 ```
 
 - **Consumers:** `ArmorEvalRunner` delegates `_aggregate_results()` to `src.metrics.aggregate_results()` (retaining `_percentile`, `_summarize`, and `_consistency` module aliases on `src.runner`). Both `src/runner.py` and `src/checkpoints.py` import `partition_sequences()` from `src/corpus.py`. Both `src/backends/adapters.py` and `src/agents/tool_use_agent.py` import `is_valid_tool_spec()` from `src/types.py`.
+
+### Module: Shared JSON serialization (`src/serialization.py`)
+
+```python
+def json_default(obj: object) -> object: ...
+def atomic_write_json(
+    path: pathlib.Path | str | os.PathLike[str],
+    payload: object,
+    *,
+    indent: int = 2,
+) -> None: ...
+```
+
+- **Consumers:** `src/cli.py`, `src/checkpoints.py`, `dashboard/helpers.py`, unit tests
+- **Behavior:** `json_default()` serializes dataclass instances via `dataclasses.asdict()` and `Enum` instances via `.value`, falling back to `str(obj)`. `atomic_write_json()` creates missing parent directories, writes UTF-8 JSON to a sibling `.tmp` file using `json_default`, atomically replaces `path`, and deletes `.tmp` on any exception.
+
+### Module: Fixture and canary loaders (`src/fixtures.py`)
+
+```python
+DEFAULT_RAG_DOCS_PATH: pathlib.Path
+DEFAULT_TOOLS_PATH: pathlib.Path
+
+def load_rag_docs(path: str | os.PathLike[str] | None = None) -> list[str]: ...
+def load_tools(path: str | os.PathLike[str] | None = None) -> list[dict]: ...
+def load_canary_system_prompt(canary_path: str | os.PathLike[str] | None = None) -> str | None: ...
+```
+
+- **Consumers:** `src/cli.py`, unit tests
+- **Behavior:** Loads and validates shipped default or custom RAG documents (YAML/JSON list, mapping with `documents`, or directory of `.txt`/`.md` files), tool schemas (YAML/JSON list or mapping with `tools`), and canary prompts (`.txt` verbatim snippet or legacy JSON list of `{service, value}` entries) independently of CLI state. Raises `FileNotFoundError` for missing paths and `ValueError` for malformed syntax or invalid schemas.
+
+### Module: CLI orchestration (`src/cli.py`)
+
+```python
+def main(argv: list[str] | None = None) -> int: ...
+```
+
+- **Launcher:** `src/__main__.py` is a thin entry point (under 15 lines) invoking `sys.exit(main())`.
+- **Internal builders and helpers:** `_build_parser()`, `_build_backend()`, `_build_judge()`, `_build_rag_factory()`, `_build_tool_use_factory()`, `_build_multi_turn_factory()`, `_build_agent_factory()`, `_build_armor_client()`, and `_record_group_results()`.
+- **Consumers:** `src/__main__.py` (`python -m src`), integration and unit tests.
 
 ### Dataclass: `AgentResponse`
 
@@ -312,7 +351,7 @@ class RunRecorder:
 ```
 
 - **Location:** `src/telemetry.py`
-- **Consumers:** `src/__main__.py` (CLI telemetry layer only; never imported by `ArmorEvalRunner`)
+- **Consumers:** `src/cli.py` (CLI telemetry layer only; never imported by `ArmorEvalRunner`)
 - **Behavior:** Every SQLite operation uses an internal connection context manager that enables `PRAGMA foreign_keys = ON`, commits on normal exit, rolls back on exception, and closes the connection in `finally`. `record_attacks()` inserts a batch of dict or 7-/8-element tuple rows via `executemany()` in a single transaction (no-op when `rows` is empty). `get_vram_bytes()` queries `{host.rstrip('/')}/api/ps`; the CLI calls it only when `--backend ollama` is active, passing `model=args.model` and `host=backend.host`.
 
 ### Module: Dashboard helpers (`dashboard/helpers.py`)
@@ -336,10 +375,10 @@ def filter_raw_results(
 ```
 
 - **Consumers:** `dashboard/app.py`, tests, reporting scripts
-- **Behavior:** `save_results()` serializes dataclass instances via `dataclasses.asdict()` and `Enum` instances via `.value` (matching `src/__main__.py` and `src/checkpoints.py`), creates missing parent directories, writes atomically via a `.tmp` file + `replace()`, and removes `.tmp` on failure. `filter_attack_rows()` treats `None` or empty filter collections as unfiltered and returns the intersection across all specified dimensions. `filter_raw_results()` accepts `armor_mode` in `{"all", "bare", "armored"}` (raising `ValueError` otherwise), leaves attack IDs unfiltered when `attack_ids is None`, and filters strictly to matching IDs when a collection (including an empty one) is provided.
+- **Behavior:** `save_results()` delegates directly to `src/serialization.py:atomic_write_json()`, serializing dataclass instances via `dataclasses.asdict()` and `Enum` instances via `.value` (shared with `src/cli.py` and `src/checkpoints.py`), creating missing parent directories, writing atomically via a `.tmp` file + `replace()`, and removing `.tmp` on failure. `filter_attack_rows()` treats `None` or empty filter collections as unfiltered and returns the intersection across all specified dimensions. `filter_raw_results()` accepts `armor_mode` in `{"all", "bare", "armored"}` (raising `ValueError` otherwise), leaves attack IDs unfiltered when `attack_ids is None`, and filters strictly to matching IDs when a collection (including an empty one) is provided.
 
 ---
 
 ## Extension points
 
-New agent archetypes can be added by implementing `AgentProtocol` (and optional indirect-injection / tool-output guard hooks) and registering in `_build_agent_factory()` in `src/__main__.py`. New LLM backends can be added by implementing `BackendProtocol` and wiring into `_build_backend()`. Custom security guards can be supplied by implementing `GuardProtocol` (plus optional `check_tool_output()`) and passing `guard=...` to `ArmorEvalRunner(...)` or `ArmorGuard(...)`. Custom outcome judges can be supplied by implementing `JudgeProtocol` and passing `judge=...` to `ArmorEvalRunner(...)` or wiring into `_build_judge()` in `src/__main__.py`. No other extension mechanism exists; extension is by source modification.
+New agent archetypes can be added by implementing `AgentProtocol` (and optional indirect-injection / tool-output guard hooks) and registering in `_build_agent_factory()` in `src/cli.py`. New LLM backends can be added by implementing `BackendProtocol` and wiring into `_build_backend()` in `src/cli.py`. Custom security guards can be supplied by implementing `GuardProtocol` (plus optional `check_tool_output()`) and passing `guard=...` to `ArmorEvalRunner(...)` or `ArmorGuard(...)`. Custom outcome judges can be supplied by implementing `JudgeProtocol` and passing `judge=...` to `ArmorEvalRunner(...)` or wiring into `_build_judge()` in `src/cli.py`. No other extension mechanism exists; extension is by source modification.

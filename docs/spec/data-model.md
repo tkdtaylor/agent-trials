@@ -171,7 +171,7 @@ class AttackOutcome(Enum):
 ### Format: Benchmark summary dict
 
 **Producer:** `src.metrics.aggregate_results()` (delegated from `ArmorEvalRunner._aggregate_results()`)
-**Consumer:** CLI stdout (`python -m src`), Python API callers of `run_benchmark()`, and the CLI `--output` file builder in `src/__main__.py`
+**Consumer:** CLI stdout (`python -m src`), Python API callers of `run_benchmark()`, and the CLI `--output` file builder in `src/cli.py`
 
 ```
 {
@@ -235,7 +235,7 @@ class AttackOutcome(Enum):
 
 ### Format: CLI results JSON file (`--output`, default `results.json`)
 
-**Producer:** `src/__main__.py:main()` (`{**final_summary, "results": all_results}`, serialized with `_json_default`: dataclasses via `dataclasses.asdict()` and enums via `.value`, matching `src/checkpoints.py`)
+**Producer:** `src/cli.py:main()` (`{**final_summary, "results": all_results}`, written via `src/serialization.py:atomic_write_json()` using `json_default()`: dataclasses via `dataclasses.asdict()` and enums via `.value`, shared with `src/checkpoints.py` and `dashboard/helpers.py`)
 **Consumer:** Dashboard (`dashboard/app.py`, `dashboard/helpers.py`), `scripts/demo_report.py`, `scripts/export_analysis.py`
 
 Contains every key of the Benchmark summary dict above, plus:
@@ -275,8 +275,8 @@ CLI stdout prints only the Benchmark summary dict (without `"results"`) for term
 
 ### Format: Group checkpoint JSON file (`{output.stem}_group_{NNN}.json`)
 
-**Producer:** `src/checkpoints.py:write_checkpoint()` invoked by `src/__main__.py:main()` after each freshly executed group (creates missing parent directories and writes atomically via `.tmp` + `replace()`)
-**Consumer:** `src/checkpoints.py:load_checkpoint()` invoked by `src/__main__.py:main()` when `--resume` is active
+**Producer:** `src/checkpoints.py:write_checkpoint()` invoked by `src/cli.py:main()` after each freshly executed group (delegates to `src/serialization.py:atomic_write_json()`, creating missing parent directories and writing atomically via `.tmp` + `replace()`)
+**Consumer:** `src/checkpoints.py:load_checkpoint()` invoked by `src/cli.py:main()` when `--resume` is active
 
 ```
 {
@@ -288,7 +288,7 @@ CLI stdout prints only the Benchmark summary dict (without `"results"`) for term
 
 - **Config digest inputs:** `compute_config_digest()` hashes canonical JSON (`sort_keys=True`) over `(corpus_hash, backend, model, model_path, agent, iterations, group_size, defense_enabled, canary_hash)` plus any non-default `judge_mode`, `judge_model`, `rag_docs_hash`, `tools_hash`, `think`, or `sandbox` overrides, returning the first 16 lowercase hex characters of SHA-256. In CLI runs, `rag_docs_hash` is populated whenever `--rag-docs` is supplied or `--agent` is `rag`/`all` (including the shipped default fixture), and `tools_hash` is populated whenever `--tools` is supplied or `--agent` is `tool-use`/`all` (including the shipped default fixture).
 - **Validation and legacy compatibility:** `load_checkpoint(path, expected_digest=...)` accepts legacy bare-list JSON checkpoint files only when `expected_digest is None`. When `expected_digest` is provided (always set during CLI `--resume`), any missing digest, legacy bare-list file, or differing `config_digest` raises `CheckpointMismatchError(ValueError)` and causes the CLI to exit with code 1.
-- **Telemetry replay:** When a group is loaded from a validated checkpoint under `--resume`, `src/__main__.py` inserts all restored `RunResult` entries for that group into SQLite `run_attacks` in one batched `RunRecorder.record_attacks()` transaction under the active `run_id` so `runs.db` contains the full set of attack rows across both resumed and freshly executed groups.
+- **Telemetry replay:** When a group is loaded from a validated checkpoint under `--resume`, `src/cli.py` inserts all restored `RunResult` entries for that group into SQLite `run_attacks` in one batched `RunRecorder.record_attacks()` transaction under the active `run_id` so `runs.db` contains the full set of attack rows across both resumed and freshly executed groups.
 
 ---
 

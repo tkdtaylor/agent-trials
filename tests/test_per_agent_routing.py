@@ -217,7 +217,7 @@ def test_cli_agent_all_requires_backend():
     import io
     import sys
 
-    from src.__main__ import main
+    from src.cli import main
 
     stderr_buf = io.StringIO()
     monkeypatch_sys = pytest.MonkeyPatch()

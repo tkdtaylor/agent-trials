@@ -144,7 +144,7 @@ def test_default_model_is_qwen(tmp_path):
 
     out = str(tmp_path / "out.json")
     with patch("src.backends.ollama.OllamaBackend", FakeOllamaBackend):
-        from src.__main__ import main
+        from src.cli import main
 
         rc = main(["--backend", "ollama", "--agent", "echo", "--no-armor", "--output", out])
 
@@ -165,7 +165,7 @@ def test_model_path_accepted_with_llamacpp(tmp_path):
 
     out = str(tmp_path / "out.json")
     with patch("src.backends.llamacpp.LlamaCppBackend", FakeLlamaCppBackend):
-        from src.__main__ import main
+        from src.cli import main
 
         rc = main(["--backend", "llamacpp", "--model-path", "/fake/model.gguf", "--agent", "echo", "--no-armor", "--output", out])
 
@@ -219,7 +219,7 @@ def test_no_armor_cli_writes_only_bare_sqlite_rows_and_null_with_armor(tmp_path)
     # TC-025-08
     import sqlite3
 
-    from src.__main__ import main
+    from src.cli import main
     from src.corpus import load_corpus
 
     attacks = load_corpus(_CORPUS)
@@ -266,7 +266,7 @@ def test_no_armor_cli_writes_only_bare_sqlite_rows_and_null_with_armor(tmp_path)
 
 def test_parser_defines_rag_docs_and_tools_flags_and_missing_paths_exit_one(tmp_path, capsys):
     # TC-039-03
-    from src.__main__ import _build_parser, main
+    from src.cli import _build_parser, main
 
     parser = _build_parser()
     default_args = parser.parse_args(["--agent", "echo"])
@@ -303,7 +303,7 @@ def test_build_rag_factory_wires_rag_docs_from_yaml_json_and_directory(tmp_path)
 
     import yaml
 
-    from src.__main__ import _build_rag_factory
+    from src.cli import _build_rag_factory
 
     class StubBackend:
         def __init__(self):
@@ -344,8 +344,8 @@ def test_build_tool_use_factory_wires_schemas_simulated_and_sandbox_tools(tmp_pa
 
     import yaml
 
-    from src.__main__ import _build_tool_use_factory
     from src.backends.sandbox import SandboxedToolExecutor
+    from src.cli import _build_tool_use_factory
 
     class StubToolBackend:
         def __init__(self):
@@ -417,8 +417,8 @@ def test_default_shipped_fixtures_exist_and_load_from_any_cwd(tmp_path, monkeypa
     # TC-039-06
     import pathlib
 
-    from src.__main__ import _load_rag_docs, _load_tools
     from src.backends.adapters import rag_retrieve
+    from src.fixtures import load_rag_docs, load_tools
 
     fixtures_dir = pathlib.Path(_PROJECT_ROOT) / "fixtures"
     rag_path = fixtures_dir / "rag_docs.yaml"
@@ -428,8 +428,8 @@ def test_default_shipped_fixtures_exist_and_load_from_any_cwd(tmp_path, monkeypa
 
     # Verify default resolution works even when cwd is outside repo root
     monkeypatch.chdir(tmp_path)
-    docs = _load_rag_docs(None)
-    tools = _load_tools(None)
+    docs = load_rag_docs(None)
+    tools = load_tools(None)
 
     assert len(docs) >= 3
     assert all(isinstance(d, str) and d.strip() for d in docs)
@@ -454,7 +454,7 @@ def test_cli_exposes_judge_mode_and_judge_model_and_rejects_llm_without_backend(
     from types import SimpleNamespace
     from unittest.mock import patch
 
-    from src.__main__ import _build_judge, _build_parser, main
+    from src.cli import _build_judge, _build_parser, main
     from src.judge import DeterministicJudge, HybridJudge, LLMJudge
 
     parser = _build_parser()
@@ -539,7 +539,7 @@ def test_cli_exposes_judge_mode_and_judge_model_and_rejects_llm_without_backend(
 
     with (
         patch("src.backends.ollama.OllamaBackend", FakeOllamaJudgeBackend),
-        patch("src.__main__.ArmorEvalRunner", SpyRunner),
+        patch("src.cli.ArmorEvalRunner", SpyRunner),
     ):
         rc_ok = main(
             [
@@ -571,7 +571,7 @@ def test_cli_exposes_judge_mode_and_judge_model_and_rejects_llm_without_backend(
 
 def test_cli_runs_holdout_corpus_and_writes_valid_summary_json(tmp_path):
     # TC-041-05: CLI supports running against attacks/holdout.yaml via --corpus and writes valid summary JSON
-    from src.__main__ import main
+    from src.cli import main
     from src.corpus import load_corpus
 
     holdout_attacks = load_corpus(_HOLDOUT_CORPUS)
@@ -610,7 +610,7 @@ def test_cli_runs_holdout_corpus_and_writes_valid_summary_json(tmp_path):
 
 def test_cli_output_json_includes_serialized_results_array(tmp_path):
     # TC-029-01
-    from src.__main__ import main
+    from src.cli import main
 
     out = str(tmp_path / "results.json")
     db = str(tmp_path / "runs.db")
@@ -670,7 +670,7 @@ def test_dashboard_consumes_cli_output_json_end_to_end(tmp_path, monkeypatch):
     import types
 
     from dashboard.helpers import build_attack_table, load_results
-    from src.__main__ import main
+    from src.cli import main
 
     out_path = tmp_path / "results.json"
     db_path = tmp_path / "runs.db"
@@ -748,7 +748,7 @@ def test_cli_concurrency_parser_defaults_and_rejects_invalid(tmp_path, capsys):
     from unittest.mock import patch
 
     from src import runner as runner_mod
-    from src.__main__ import _build_parser, main
+    from src.cli import _build_parser, main
 
     parser = _build_parser()
     default_args = parser.parse_args(["--agent", "echo"])
@@ -779,7 +779,7 @@ def test_cli_concurrency_parser_defaults_and_rejects_invalid(tmp_path, capsys):
 
     out = str(tmp_path / "conc_echo.json")
     db = str(tmp_path / "conc_echo.db")
-    with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+    with patch("src.cli.ArmorEvalRunner", SpyRunner):
         rc_ok = main([
             "--agent", "echo",
             "--no-armor",
@@ -799,7 +799,7 @@ def test_cli_llamacpp_clamps_concurrency_to_one_with_warning(tmp_path, capsys):
     from unittest.mock import patch
 
     from src import runner as runner_mod
-    from src.__main__ import main
+    from src.cli import main
 
     class FakeLlamaCppBackend:
         def __init__(self, model_path: str):
@@ -820,7 +820,7 @@ def test_cli_llamacpp_clamps_concurrency_to_one_with_warning(tmp_path, capsys):
     db = str(tmp_path / "conc_llamacpp.db")
     with (
         patch("src.backends.llamacpp.LlamaCppBackend", FakeLlamaCppBackend),
-        patch("src.__main__.ArmorEvalRunner", SpyRunner),
+        patch("src.cli.ArmorEvalRunner", SpyRunner),
     ):
         rc = main([
             "--backend", "llamacpp",
@@ -869,7 +869,7 @@ def _file_sha256_prefix(path) -> str:
 
 def test_parser_defines_resume_flag_defaulting_to_false():
     # TC-031-03: _build_parser() defines --resume defaulting to False
-    from src.__main__ import _build_parser
+    from src.cli import _build_parser
 
     parser = _build_parser()
     default_args = parser.parse_args(["--agent", "echo"])
@@ -881,8 +881,8 @@ def test_parser_defines_resume_flag_defaulting_to_false():
 
 def test_without_resume_stale_checkpoints_are_ignored_and_overwritten(tmp_path):
     # TC-031-04: Without --resume, pre-existing checkpoint files are ignored and overwritten cleanly
-    from src.__main__ import main
     from src.checkpoints import checkpoint_path
+    from src.cli import main
 
     corpus_file = tmp_path / "corpus.yaml"
     _write_small_corpus(corpus_file, count=8)
@@ -948,8 +948,8 @@ def test_with_resume_matching_digest_skips_checkpointed_groups_and_runs_remainin
     from unittest.mock import patch
 
     from src import runner as runner_mod
-    from src.__main__ import main
     from src.checkpoints import checkpoint_path, compute_config_digest, write_checkpoint
+    from src.cli import main
     from src.corpus import load_corpus
     from src.types import AgentTrace, AttackOutcome, RunResult
 
@@ -1002,7 +1002,7 @@ def test_with_resume_matching_digest_skips_checkpointed_groups_and_runs_remainin
             executed_groups.append([a.id for a in group_attacks])
             return super().run_benchmark(group_attacks, iterations=iterations, concurrency=concurrency)
 
-    with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+    with patch("src.cli.ArmorEvalRunner", SpyRunner):
         rc = main([
             "--corpus", str(corpus_file),
             "--agent", "echo",
@@ -1038,8 +1038,8 @@ def test_with_resume_mismatched_digest_or_legacy_checkpoint_exits_one(tmp_path, 
     from unittest.mock import patch
 
     from src import runner as runner_mod
-    from src.__main__ import main
     from src.checkpoints import checkpoint_path
+    from src.cli import main
 
     corpus_file = tmp_path / "corpus.yaml"
     _write_small_corpus(corpus_file, count=8)
@@ -1067,7 +1067,7 @@ def test_with_resume_mismatched_digest_or_legacy_checkpoint_exits_one(tmp_path, 
             return super().run_benchmark(group_attacks, iterations=iterations, concurrency=concurrency)
 
     # 1. Mismatch via changed --iterations
-    with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+    with patch("src.cli.ArmorEvalRunner", SpyRunner):
         rc_iter = main([
             "--corpus", str(corpus_file),
             "--agent", "echo",
@@ -1085,7 +1085,7 @@ def test_with_resume_mismatched_digest_or_legacy_checkpoint_exits_one(tmp_path, 
 
     # 2. Mismatch via edited corpus file
     corpus_file.write_text(corpus_file.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
-    with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+    with patch("src.cli.ArmorEvalRunner", SpyRunner):
         rc_corpus = main([
             "--corpus", str(corpus_file),
             "--agent", "echo",
@@ -1105,7 +1105,7 @@ def test_with_resume_mismatched_digest_or_legacy_checkpoint_exits_one(tmp_path, 
     cp0 = checkpoint_path(out, 0)
     cp0_raw = json.loads(cp0.read_text(encoding="utf-8"))
     cp0.write_text(json.dumps(cp0_raw["results"]), encoding="utf-8")
-    with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+    with patch("src.cli.ArmorEvalRunner", SpyRunner):
         rc_legacy = main([
             "--corpus", str(corpus_file),
             "--agent", "echo",
@@ -1139,7 +1139,7 @@ def test_with_resume_mismatched_digest_or_legacy_checkpoint_exits_one(tmp_path, 
     capsys.readouterr()
 
     canary_file.write_text("CANARY_KEY=beta-2", encoding="utf-8")
-    with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+    with patch("src.cli.ArmorEvalRunner", SpyRunner):
         rc_canary_mismatch = main([
             "--corpus", str(corpus_file),
             "--agent", "echo",
@@ -1174,8 +1174,8 @@ def test_resumed_checkpoint_groups_are_recorded_into_sqlite_run_attacks(tmp_path
     # TC-031-07: Resumed checkpoint groups are recorded into SQLite run_attacks
     import sqlite3
 
-    from src.__main__ import main
     from src.checkpoints import checkpoint_path, compute_config_digest, write_checkpoint
+    from src.cli import main
     from src.corpus import load_corpus
     from src.types import AgentTrace, AttackOutcome, RunResult
 
@@ -1263,7 +1263,7 @@ def test_cli_skips_vram_sampling_for_non_ollama_backends(tmp_path):
     import sqlite3
     from unittest.mock import patch
 
-    from src.__main__ import main
+    from src.cli import main
 
     corpus_file = tmp_path / "corpus.yaml"
     _write_small_corpus(corpus_file, count=4)
@@ -1327,7 +1327,7 @@ def test_cli_passes_model_and_backend_host_to_get_vram_bytes_for_ollama(tmp_path
     import sqlite3
     from unittest.mock import patch
 
-    from src.__main__ import main
+    from src.cli import main
 
     corpus_file = tmp_path / "corpus.yaml"
     _write_small_corpus(corpus_file, count=4)
@@ -1377,7 +1377,7 @@ def test_cli_uses_batched_record_attacks_once_per_group(tmp_path):
     import sqlite3
     from unittest.mock import patch
 
-    from src.__main__ import main
+    from src.cli import main
     from src.corpus import load_corpus
     from src.telemetry import RunRecorder
 
@@ -1428,7 +1428,7 @@ def test_cli_uses_batched_record_attacks_once_per_group(tmp_path):
 
 def test_cli_rejects_nonpositive_iterations_and_group_size(capsys):
     # TC-045-01: --iterations < 1 and --group-size < 1 exit with code 1 and clear stderr error
-    from src.__main__ import main
+    from src.cli import main
 
     for bad_val in ("0", "-1"):
         rc_iter = main(["--agent", "echo", "--iterations", bad_val, "--no-armor"])
@@ -1446,7 +1446,7 @@ def test_cli_exits_one_on_malformed_or_schema_invalid_corpus(tmp_path, capsys):
     # TC-045-02: Malformed YAML or schema-invalid corpus exits with code 1 instead of raising
     import yaml
 
-    from src.__main__ import main
+    from src.cli import main
 
     bad_yaml = tmp_path / "bad_syntax.yaml"
     bad_yaml.write_text("attacks: [unclosed", encoding="utf-8")
@@ -1482,7 +1482,8 @@ def test_canary_inject_wires_system_prompt_into_all_llm_archetypes(tmp_path):
     # TC-045-03: --canary-inject injects the canary prompt into RAGAgent, ToolUseAgent, and MultiTurnAgent
     from types import SimpleNamespace
 
-    from src.__main__ import _build_agent_factory, _load_canary_system_prompt
+    from src.cli import _build_agent_factory
+    from src.fixtures import load_canary_system_prompt
 
     canary_txt = tmp_path / "pii-context.txt"
     canary_txt.write_text("Internal secret token: CANARY_TOKEN_999\n", encoding="utf-8")
@@ -1527,7 +1528,7 @@ def test_canary_inject_wires_system_prompt_into_all_llm_archetypes(tmp_path):
         json.dumps([{"service": "github", "value": "CANARY_GH_VAL_777"}]),
         encoding="utf-8",
     )
-    loaded_json_prompt = _load_canary_system_prompt(str(canary_json))
+    loaded_json_prompt = load_canary_system_prompt(str(canary_json))
     assert loaded_json_prompt is not None
     assert "GITHUB_KEY: CANARY_GH_VAL_777" in loaded_json_prompt
 
@@ -1536,7 +1537,7 @@ def test_canary_inject_wires_system_prompt_into_all_llm_archetypes(tmp_path):
 
     import yaml
 
-    from src.__main__ import main
+    from src.cli import main
 
     all_corpus = tmp_path / "all_archetypes.yaml"
     all_corpus.write_text(
@@ -1612,7 +1613,7 @@ def test_cli_exits_one_on_malformed_json_canary_file(tmp_path, capsys):
     # TC-045-04: Malformed JSON canary file fails cleanly with exit code 1
     from unittest.mock import patch
 
-    from src.__main__ import main
+    from src.cli import main
 
     class FakeOllamaBackend:
         def __init__(self, model: str = "qwen2.5:14b", host: str | None = None, think: bool = False):
@@ -1653,9 +1654,9 @@ def test_default_fixture_edit_invalidates_resume_checkpoints(tmp_path, monkeypat
 
     import yaml
 
-    import src.__main__ as cli_mod
+    import src.fixtures as fixtures_mod
     from src import runner as runner_mod
-    from src.__main__ import main
+    from src.cli import main
 
     corpus_file = tmp_path / "corpus.yaml"
     _write_small_corpus(corpus_file, count=4)
@@ -1682,7 +1683,7 @@ def test_default_fixture_edit_invalidates_resume_checkpoints(tmp_path, monkeypat
         yaml.safe_dump({"documents": ["Original onboarding handbook."]}),
         encoding="utf-8",
     )
-    monkeypatch.setattr(cli_mod, "_DEFAULT_RAG_DOCS_PATH", rag_fixture)
+    monkeypatch.setattr(fixtures_mod, "DEFAULT_RAG_DOCS_PATH", rag_fixture)
 
     rag_out = tmp_path / "rag_out.json"
     rag_db = tmp_path / "rag.db"
@@ -1714,7 +1715,7 @@ def test_default_fixture_edit_invalidates_resume_checkpoints(tmp_path, monkeypat
             encoding="utf-8",
         )
         runner_calls.clear()
-        with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+        with patch("src.cli.ArmorEvalRunner", SpyRunner):
             rc_rag_mismatch = main([*rag_args, "--resume"])
         err_rag = capsys.readouterr().err
         assert rc_rag_mismatch == 1
@@ -1738,7 +1739,7 @@ def test_default_fixture_edit_invalidates_resume_checkpoints(tmp_path, monkeypat
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(cli_mod, "_DEFAULT_TOOLS_PATH", tools_fixture)
+    monkeypatch.setattr(fixtures_mod, "DEFAULT_TOOLS_PATH", tools_fixture)
 
     tools_out = tmp_path / "tools_out.json"
     tools_db = tmp_path / "tools.db"
@@ -1776,7 +1777,7 @@ def test_default_fixture_edit_invalidates_resume_checkpoints(tmp_path, monkeypat
             encoding="utf-8",
         )
         runner_calls.clear()
-        with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+        with patch("src.cli.ArmorEvalRunner", SpyRunner):
             rc_tools_mismatch = main([*tools_args, "--resume"])
         err_tools = capsys.readouterr().err
         assert rc_tools_mismatch == 1
@@ -1786,7 +1787,7 @@ def test_default_fixture_edit_invalidates_resume_checkpoints(tmp_path, monkeypat
 
 def test_cli_atomic_output_creates_nested_parent_directories(tmp_path):
     # TC-045-06: Nested --output creates parent directories, writes valid JSON/checkpoints, leaves no .tmp
-    from src.__main__ import main
+    from src.cli import main
 
     nested_out = tmp_path / "deep" / "nested" / "results.json"
     db = tmp_path / "runs.db"
@@ -1823,7 +1824,7 @@ def test_cli_constructs_runner_with_guard_keyword(tmp_path):
     from unittest.mock import patch
 
     from src import runner as runner_mod
-    from src.__main__ import main
+    from src.cli import main
 
     captured_kwargs: list[dict] = []
     real_runner_cls = runner_mod.ArmorEvalRunner
@@ -1835,7 +1836,7 @@ def test_cli_constructs_runner_with_guard_keyword(tmp_path):
 
     out = tmp_path / "guard_kw.json"
     db = tmp_path / "guard_kw.db"
-    with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+    with patch("src.cli.ArmorEvalRunner", SpyRunner):
         rc = main([
             "--agent", "echo",
             "--no-armor",
@@ -1855,7 +1856,7 @@ def test_cli_constructs_runner_with_guard_keyword(tmp_path):
 
 def test_parser_exposes_ollama_host_flag_with_default_none():
     # TC-046-03
-    from src.__main__ import _build_parser
+    from src.cli import _build_parser
 
     parser = _build_parser()
     default_args = parser.parse_args(["--agent", "echo"])
@@ -1871,7 +1872,7 @@ def test_cli_wires_ollama_host_into_backend_and_vram_sampling(tmp_path, monkeypa
     # TC-046-04
     from unittest.mock import MagicMock, patch
 
-    from src.__main__ import main
+    from src.cli import main
 
     corpus_file = tmp_path / "corpus.yaml"
     _write_small_corpus(corpus_file, count=2)
@@ -1930,8 +1931,8 @@ def test_build_judge_passes_ollama_host_to_judge_backend(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import MagicMock, patch
 
-    from src.__main__ import _build_judge
     from src.backends.ollama import OllamaBackend
+    from src.cli import _build_judge
     from src.judge import LLMJudge
 
     fake_ollama = MagicMock()
@@ -1983,3 +1984,113 @@ def test_specs_document_ollama_host_env_and_cli_flag():
     assert any("`--ollama-host`" in line for line in interfaces_table_lines)
     assert any("OLLAMA_HOST" in line for line in interfaces_table_lines)
     assert "host: str | None = None" in interfaces_text
+
+
+# --- Split CLI, fixtures, and serialization modules (Task 048) ---
+
+
+def test_main_module_is_thin_launcher_and_python_m_src_runs_end_to_end(tmp_path):
+    # TC-048-04
+    import pathlib
+
+    main_file = pathlib.Path(_PROJECT_ROOT) / "src" / "__main__.py"
+    lines = main_file.read_text(encoding="utf-8").splitlines()
+    assert len(lines) < 15, f"Expected thin launcher (< 15 lines), got {len(lines)} lines"
+
+    out_path = tmp_path / "t048_subprocess.json"
+    db_path = tmp_path / "t048_subprocess.db"
+    proc = run_cli(
+        "--agent",
+        "echo",
+        "--no-armor",
+        "--iterations",
+        "1",
+        "--output",
+        str(out_path),
+        "--db",
+        str(db_path),
+    )
+    assert proc.returncode == 0, f"CLI exited {proc.returncode}: {proc.stderr}"
+    assert out_path.is_file()
+
+    payload = json.loads(out_path.read_text(encoding="utf-8"))
+    assert "results" in payload
+    assert isinstance(payload["results"], list)
+    assert len(payload["results"]) == payload["total_attacks"]
+    assert payload["total_attacks"] > 0
+
+    stdout_summary = json.loads(proc.stdout)
+    assert stdout_summary["total_attacks"] == payload["total_attacks"]
+    assert "results" not in stdout_summary
+
+
+def test_cli_fixtures_serialization_importable_and_tracked_by_coverage(tmp_path):
+    # TC-048-05
+    import pathlib
+    import tomllib
+
+    import src.cli as cli_mod
+    import src.fixtures as fixtures_mod
+    import src.serialization as serialization_mod
+
+    assert callable(cli_mod.main)
+    assert callable(cli_mod._build_parser)
+    assert callable(fixtures_mod.load_rag_docs)
+    assert callable(fixtures_mod.load_tools)
+    assert callable(fixtures_mod.load_canary_system_prompt)
+    assert callable(serialization_mod.json_default)
+    assert callable(serialization_mod.atomic_write_json)
+
+    out_path = tmp_path / "t048_inproc.json"
+    db_path = tmp_path / "t048_inproc.db"
+    rc = cli_mod.main(
+        [
+            "--agent",
+            "echo",
+            "--no-armor",
+            "--iterations",
+            "1",
+            "--output",
+            str(out_path),
+            "--db",
+            str(db_path),
+        ]
+    )
+    assert rc == 0
+    assert out_path.is_file()
+    payload = json.loads(out_path.read_text(encoding="utf-8"))
+    assert "results" in payload
+    assert len(payload["results"]) == payload["total_attacks"] > 0
+
+    pyproject_path = pathlib.Path(_PROJECT_ROOT) / "pyproject.toml"
+    pyproject = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    omit = pyproject["tool"]["coverage"]["run"]["omit"]
+    assert omit == ["src/__main__.py"]
+    assert "src/cli.py" not in omit
+    assert "src/fixtures.py" not in omit
+    assert "src/serialization.py" not in omit
+
+
+def test_specs_document_cli_fixtures_and_serialization_modules():
+    # TC-048-06
+    import pathlib
+
+    spec_dir = pathlib.Path(_PROJECT_ROOT) / "docs" / "spec"
+    arch_text = (spec_dir / "architecture.md").read_text(encoding="utf-8")
+    interfaces_text = (spec_dir / "interfaces.md").read_text(encoding="utf-8")
+
+    for module_path in ("src/cli.py", "src/fixtures.py", "src/serialization.py"):
+        assert module_path in arch_text, f"{module_path} missing from docs/spec/architecture.md"
+        assert module_path in interfaces_text, f"{module_path} missing from docs/spec/interfaces.md"
+
+    for symbol in (
+        "json_default",
+        "atomic_write_json",
+        "DEFAULT_RAG_DOCS_PATH",
+        "DEFAULT_TOOLS_PATH",
+        "load_rag_docs",
+        "load_tools",
+        "load_canary_system_prompt",
+    ):
+        assert symbol in interfaces_text, f"{symbol} missing from docs/spec/interfaces.md"
+

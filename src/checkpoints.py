@@ -4,14 +4,13 @@ Provides pure-function helpers for splitting attacks into groups, writing/loadin
 checkpoint files, and merging results across groups.
 """
 
-import dataclasses
 import hashlib
 import json
 import pathlib
 import re
-from enum import Enum
 
 from src.corpus import partition_sequences
+from src.serialization import atomic_write_json
 from src.types import AttackOutcome, AttackVector, RunResult
 
 
@@ -149,8 +148,7 @@ def write_checkpoint(
     """Serialize results into a JSON envelope at path (atomic: write to .tmp then rename).
 
     Envelope format: {"config_digest": ..., "group_index": ..., "results": [...]}.
-    Each RunResult is written as a plain dict via dataclasses.asdict.
-    AttackOutcome enum is stored as its .value string.
+    Each RunResult and AttackOutcome is serialized via src.serialization.atomic_write_json.
 
     Args:
         path: Path to write the checkpoint file.
@@ -158,31 +156,12 @@ def write_checkpoint(
         config_digest: Optional configuration digest stamped on the checkpoint.
         group_index: Optional zero-based group index stored in the envelope.
     """
-    def _default(obj):
-        if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
-            return dataclasses.asdict(obj)
-        if isinstance(obj, Enum):
-            return obj.value
-        return str(obj)
-
     envelope = {
         "config_digest": config_digest,
         "group_index": group_index,
         "results": results,
     }
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    # Write to temporary file first
-    tmp_path = path.with_suffix(path.suffix + ".tmp")
-    try:
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(envelope, f, default=_default, indent=2)
-        # Atomic rename
-        tmp_path.replace(path)
-    except BaseException:
-        tmp_path.unlink(missing_ok=True)
-        raise
+    atomic_write_json(path, envelope)
 
 
 def load_checkpoint(
