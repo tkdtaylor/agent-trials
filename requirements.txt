@@ -1,6 +1,4 @@
-anthropic>=0.30.0
-streamlit>=1.35.0
+# Core runtime dependencies (aligned with pyproject.toml).
+# Optional extras (ollama, llamacpp, dashboard, armor, report, dev, all) are defined in pyproject.toml.
+# Example: pip install -e ".[ollama,armor,dashboard,report]" or pip install -e ".[all]"
 pyyaml>=6.0
-httpx>=0.27.0
-armor-ai>=0.10.3
-ollama>=0.3.0
