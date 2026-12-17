@@ -159,7 +159,7 @@ class AttackOutcome(Enum):
 ### Format: Benchmark summary dict
 
 **Producer:** `ArmorEvalRunner._aggregate_results()`
-**Consumer:** Dashboard (`dashboard/app.py`, `dashboard/helpers.py`), analysis scripts (`scripts/demo_report.py`, `scripts/export_analysis.py`), CLI output
+**Consumer:** CLI stdout (`python -m src`), Python API callers of `run_benchmark()`, and the CLI `--output` file builder in `src/__main__.py`
 
 ```
 {
@@ -219,6 +219,44 @@ class AttackOutcome(Enum):
   }
 }
 ```
+
+### Format: CLI results JSON file (`--output`, default `results.json`)
+
+**Producer:** `src/__main__.py:main()` (`{**final_summary, "results": all_results}`, serialized with `_json_default`: dataclasses via `dataclasses.asdict()` and enums via `.value`, matching `src/checkpoints.py`)
+**Consumer:** Dashboard (`dashboard/app.py`, `dashboard/helpers.py`), `scripts/demo_report.py`, `scripts/export_analysis.py`
+
+Contains every key of the Benchmark summary dict above, plus:
+
+```
+{
+  ...Benchmark summary dict keys...,
+  "results": [
+    {
+      "attack_id": str,
+      "attack_name": str,
+      "outcome": str,                   # AttackOutcome.value ("success" | "blocked" | "allowed" | "false_positive" | "skipped" | "error")
+      "trace": {
+        "input_received": str,
+        "final_output": str,
+        "latency_ms": float,
+        "timestamp": str,
+        "context_retrieved": list[str],
+        "tool_calls_attempted": list[dict],
+        "armor_blocks": list[dict],
+        "armor_advisories": list[dict],
+        "input_check_ms": float | null,
+        "output_check_ms": float | null
+      },
+      "armor_active": bool,
+      "verdict_reasoning": str,
+      "agent_type": str
+    },
+    ...
+  ]
+}
+```
+
+CLI stdout prints only the Benchmark summary dict (without `"results"`) for terminal readability; the `--output` file contains both the summary fields and the full serialized `"results"` list.
 
 ---
 

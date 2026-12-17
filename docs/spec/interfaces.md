@@ -54,8 +54,10 @@ python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model M
 | `--rag-docs` | path | None (loads `fixtures/rag_docs.yaml`) | Path to a YAML/JSON RAG fixture file or directory of `.txt`/`.md` files wired into `rag_retrieve()` |
 | `--tools` | path | None (loads `fixtures/tools.yaml`) | Path to a YAML/JSON tool fixture file wired into `tool_use_decide()`, `simulated_execute_tool()`, and `SandboxedToolExecutor()` |
 | `--canary-inject` | path | None | Path to `pii-context.txt` (from `armor canary seed`) that injects fake PII and credentials into the agent system prompt so exfiltration attacks have real honeypot values to steal |
-| `--output` | path | `results.json` | Path to write the results JSON |
+| `--output` | path | `results.json` | Path to write the full results JSON (benchmark summary plus serialized `results` array) |
 | `--db` | path | `runs.db` | Path to the SQLite telemetry database written by `RunRecorder` |
+
+**Output contract:** Stdout prints the benchmark summary JSON only (without the raw `results` array) for terminal readability. The `--output` JSON file writes `{**final_summary, "results": all_results}` serialized via `_json_default` (each `RunResult` as a plain dict with string `outcome` and nested `trace` dict) for downstream consumers (`dashboard/app.py`, `dashboard/helpers.py`, `scripts/export_analysis.py`, `scripts/demo_report.py`).
 
 **Note on `--agent all`:** This is a *multi-agent routing mode*, not a single-archetype choice. Each attack is dispatched to its natural archetype via the runner's `_CATEGORY_TO_AGENT` map (`input_injection` and `exfiltration` -> RAG; `tool_abuse` -> tool-use; `multi_turn` -> multi-turn).
 

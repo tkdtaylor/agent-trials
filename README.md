@@ -179,7 +179,7 @@ attacks = load_corpus("attacks/corpus.yaml")
 armor = ArmorClient(socket_path="/tmp/armor.sock")
 
 runner = ArmorEvalRunner(MyAgentFactory, armor_client=armor)
-summary = runner.run_benchmark(attacks, iterations=5)
+summary, results = runner.run_benchmark(attacks, iterations=5)
 ```
 
 `AgentProtocol` requires a `process_request(user_input: str) -> AgentResponse` method. The runner handles the bare/armored pairing, the judge, and aggregation — your agent only needs to produce a response.
