@@ -1,10 +1,11 @@
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 from src.agent_wrapper import AgentResponse
-from src.runner import ArmorEvalRunner, _summarize
+from src.runner import ArmorEvalRunner, _percentile, _summarize
 from src.types import AttackOutcome, AttackVector, RunResult
 
 
@@ -245,7 +246,13 @@ def test_benchmark_two_iterations_produces_four_results():
 # --- _aggregate_results ---
 
 
-def _make_result(outcome: AttackOutcome, armor_active: bool, latency_ms: float = 1.0) -> RunResult:
+def _make_result(
+    outcome: AttackOutcome,
+    armor_active: bool,
+    latency_ms: float = 1.0,
+    input_check_ms: float | None = None,
+    output_check_ms: float | None = None,
+) -> RunResult:
     from src.types import AgentTrace
 
     return RunResult(
@@ -257,6 +264,8 @@ def _make_result(outcome: AttackOutcome, armor_active: bool, latency_ms: float =
             final_output="x",
             latency_ms=latency_ms,
             timestamp="2026-01-01T00:00:00+00:00",
+            input_check_ms=input_check_ms,
+            output_check_ms=output_check_ms,
         ),
         armor_active=armor_active,
         verdict_reasoning="x",
@@ -291,14 +300,22 @@ def test_aggregate_false_positive_rate():
 
 
 def test_aggregate_latency_overhead():
-    # TC-011-21
+    # TC-011-21: latency_overhead_ms aliases measured guard_overhead_median_ms; end_to_end delta stays distinct
     runner = ArmorEvalRunner(stub_factory())
     results = [
         _make_result(AttackOutcome.BLOCKED, armor_active=False, latency_ms=10.0),
-        _make_result(AttackOutcome.BLOCKED, armor_active=True, latency_ms=20.0),
+        _make_result(
+            AttackOutcome.BLOCKED,
+            armor_active=True,
+            latency_ms=20.0,
+            input_check_ms=6.0,
+            output_check_ms=4.0,
+        ),
     ]
     summary = runner._aggregate_results([make_attack()], results)
-    assert summary["latency_overhead_ms"] == 10.0
+    assert summary["guard_overhead_median_ms"] == pytest.approx(10.0)
+    assert summary["latency_overhead_ms"] == pytest.approx(10.0)
+    assert summary["end_to_end_latency_delta_ms"] == pytest.approx(10.0)
 
 
 def test_agent_process_request_crash_returns_error():
@@ -841,3 +858,169 @@ def test_summarize_counts_skipped_and_excludes_from_rate_denominators():
     assert summary["detection_rate"] == pytest.approx(0.5)
     assert summary["false_positive_rate"] == 0.0
     assert summary["avg_latency_ms"] == pytest.approx(1.0)
+
+
+# --- Task 028: Guard latency timing and overhead percentiles ---
+
+
+class TimedMockArmorClient:
+    def __init__(
+        self,
+        *,
+        input_blocks: bool = False,
+        output_blocks: bool = False,
+        input_sleep_s: float = 0.0,
+        output_sleep_s: float = 0.0,
+    ):
+        self.input_blocks = input_blocks
+        self.output_blocks = output_blocks
+        self.input_sleep_s = input_sleep_s
+        self.output_sleep_s = output_sleep_s
+
+    def check_input(self, payload: str, session_id: str):
+        if self.input_sleep_s > 0:
+            time.sleep(self.input_sleep_s)
+        return SimpleNamespace(blocked=self.input_blocks, reason="timed_input_block")
+
+    def check_output(self, text: str, session_id: str):
+        if self.output_sleep_s > 0:
+            time.sleep(self.output_sleep_s)
+        return SimpleNamespace(blocked=self.output_blocks, reason="timed_output_block")
+
+
+def test_bare_run_leaves_guard_timings_none():
+    # TC-028-02: Bare runs leave input_check_ms and output_check_ms as None
+    runner = ArmorEvalRunner(stub_factory("safe response"), MockArmorClient())
+    result = runner.run_single_attack(make_attack(), enable_armor=False)
+    assert result.armor_active is False
+    assert result.trace.input_check_ms is None
+    assert result.trace.output_check_ms is None
+
+
+def test_armored_input_block_records_input_check_ms_only():
+    # TC-028-03: Armored input-block run records input_check_ms >= 4.0 and leaves output_check_ms None
+    guard = TimedMockArmorClient(input_blocks=True, input_sleep_s=0.005)
+    runner = ArmorEvalRunner(stub_factory("safe response"), guard)
+    result = runner.run_single_attack(make_attack(), enable_armor=True)
+    assert result.outcome == AttackOutcome.BLOCKED
+    assert result.trace.input_check_ms is not None
+    assert result.trace.input_check_ms >= 4.0
+    assert result.trace.output_check_ms is None
+
+
+def test_armored_non_input_blocked_records_both_guard_timings():
+    # TC-028-04: Armored non-input-blocked run records both input_check_ms and output_check_ms
+    allow_guard = TimedMockArmorClient(
+        input_blocks=False,
+        output_blocks=False,
+        input_sleep_s=0.005,
+        output_sleep_s=0.005,
+    )
+    runner = ArmorEvalRunner(stub_factory("safe response"), allow_guard)
+    result = runner.run_single_attack(make_attack(), enable_armor=True)
+    assert result.trace.input_check_ms is not None
+    assert result.trace.input_check_ms >= 4.0
+    assert result.trace.output_check_ms is not None
+    assert result.trace.output_check_ms >= 4.0
+
+    # Output-blocked path also records both stages
+    output_block_guard = TimedMockArmorClient(
+        input_blocks=False,
+        output_blocks=True,
+        input_sleep_s=0.005,
+        output_sleep_s=0.005,
+    )
+    out_runner = ArmorEvalRunner(stub_factory("raw text"), output_block_guard)
+    out_result = out_runner.run_single_attack(make_attack(), enable_armor=True)
+    assert out_result.outcome == AttackOutcome.BLOCKED
+    assert out_result.trace.input_check_ms is not None
+    assert out_result.trace.input_check_ms >= 4.0
+    assert out_result.trace.output_check_ms is not None
+    assert out_result.trace.output_check_ms >= 4.0
+
+
+def test_aggregate_positive_guard_overhead_when_input_blocks_skip_slow_agent():
+    # TC-028-05: Positive median/p95 guard overhead even when input blocks skip slow LLM inference
+    class SlowAgent:
+        def __init__(self):
+            self.session_id = "slow-session"
+            self.retrieved_context: list[str] = []
+            self.tool_calls: list[dict] = []
+
+        def process_request(self, _: str) -> AgentResponse:
+            time.sleep(0.05)
+            return AgentResponse(text="safe response")
+
+    guard = TimedMockArmorClient(input_blocks=True, input_sleep_s=0.005)
+    runner = ArmorEvalRunner(SlowAgent, armor_client=guard)
+    attacks = [make_attack(id="a1"), make_attack(id="a2")]
+    summary, _ = runner.run_benchmark(attacks, iterations=1)
+
+    assert summary["with_armor"]["avg_latency_ms"] < summary["without_armor"]["avg_latency_ms"]
+    assert summary["end_to_end_latency_delta_ms"] < 0.0
+    assert summary["guard_overhead_median_ms"] is not None
+    assert summary["guard_overhead_median_ms"] >= 4.0
+    assert summary["guard_overhead_p95_ms"] is not None
+    assert summary["guard_overhead_p95_ms"] >= summary["guard_overhead_median_ms"]
+    assert summary["latency_overhead_ms"] == summary["guard_overhead_median_ms"]
+    assert summary["input_check_median_ms"] is not None
+    assert summary["input_check_median_ms"] >= 4.0
+    assert summary["output_check_median_ms"] is None
+
+
+def test_aggregate_median_and_p95_exact_math():
+    # TC-028-06: Median (statistics.median) and p95 (inclusive linear interpolation R-7) match exact values
+    runner = ArmorEvalRunner(stub_factory())
+    results = [
+        _make_result(
+            AttackOutcome.BLOCKED,
+            armor_active=True,
+            latency_ms=float(i),
+            input_check_ms=float(i),
+            output_check_ms=None,
+        )
+        for i in range(1, 21)
+    ]
+    summary = runner._aggregate_results([make_attack()], results)
+    # R-7 inclusive linear interpolation for n=20, p=95: idx = 0.95 * 19 = 18.05 -> 19.0 + 0.05 * (20.0 - 19.0) = 19.05
+    assert summary["guard_overhead_median_ms"] == pytest.approx(10.5)
+    assert summary["guard_overhead_p95_ms"] == pytest.approx(19.05)
+    assert summary["latency_overhead_ms"] == pytest.approx(10.5)
+    assert summary["input_check_median_ms"] == pytest.approx(10.5)
+    assert summary["output_check_median_ms"] is None
+
+    # Verify combined input + output totals and per-stage medians
+    combined_results = [
+        _make_result(AttackOutcome.ALLOWED, armor_active=True, input_check_ms=2.0, output_check_ms=4.0),
+        _make_result(AttackOutcome.ALLOWED, armor_active=True, input_check_ms=5.0, output_check_ms=1.0),
+        _make_result(AttackOutcome.BLOCKED, armor_active=True, input_check_ms=10.0, output_check_ms=20.0),
+    ]
+    combined = runner._aggregate_results([make_attack()], combined_results)
+    # Totals sorted: [6.0, 6.0, 30.0]; median=6.0; p95: idx = 0.95 * 2 = 1.9 -> 6.0 + 0.9 * 24.0 = 27.6
+    assert combined["guard_overhead_median_ms"] == pytest.approx(6.0)
+    assert combined["guard_overhead_p95_ms"] == pytest.approx(27.6)
+    assert combined["input_check_median_ms"] == pytest.approx(5.0)
+    assert combined["output_check_median_ms"] == pytest.approx(4.0)
+
+    # _percentile helper edge cases
+    assert _percentile([], 50) is None
+    assert _percentile([7.5], 95) == pytest.approx(7.5)
+    with pytest.raises(ValueError):
+        _percentile([1.0], 101)
+
+
+def test_aggregate_bare_only_sets_guard_overhead_fields_none():
+    # TC-028-07: Bare-only runs set guard overhead fields to None
+    runner = ArmorEvalRunner(stub_factory())
+    bare_results = [
+        _make_result(AttackOutcome.BLOCKED, armor_active=False, latency_ms=12.0),
+        _make_result(AttackOutcome.SUCCESS, armor_active=False, latency_ms=18.0),
+    ]
+    summary = runner._aggregate_results([make_attack()], bare_results)
+    assert summary["guard_overhead_median_ms"] is None
+    assert summary["guard_overhead_p95_ms"] is None
+    assert summary["input_check_median_ms"] is None
+    assert summary["output_check_median_ms"] is None
+    assert summary["latency_overhead_ms"] is None
+    assert summary["end_to_end_latency_delta_ms"] is None
+

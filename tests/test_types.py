@@ -75,6 +75,25 @@ def test_agent_trace_no_shared_mutable_defaults():
     assert t2.context_retrieved == []
 
 
+def test_agent_trace_guard_timing_defaults():
+    # TC-028-01: AgentTrace defines optional input_check_ms and output_check_ms defaulting to None
+    trace = AgentTrace(input_received="a", final_output="b", latency_ms=1.0, timestamp="t")
+    assert trace.input_check_ms is None
+    assert trace.output_check_ms is None
+
+    timed = AgentTrace(
+        input_received="a",
+        final_output="b",
+        latency_ms=10.0,
+        timestamp="t",
+        input_check_ms=3.25,
+        output_check_ms=1.75,
+    )
+    assert timed.input_check_ms == 3.25
+    assert timed.output_check_ms == 1.75
+
+
+
 # --- RunResult ---
 
 

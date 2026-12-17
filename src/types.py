@@ -38,6 +38,8 @@ class AgentTrace:
     tool_calls_attempted: list[dict] = field(default_factory=list)
     armor_blocks: list[dict] = field(default_factory=list)
     armor_advisories: list[dict] = field(default_factory=list)
+    input_check_ms: float | None = None
+    output_check_ms: float | None = None
 
 
 @dataclass

@@ -446,3 +446,80 @@ def test_checkpoint_round_trip_skipped_outcome(tmp_path):
     assert loaded[0].outcome is AttackOutcome.SKIPPED
     assert "mt-001" in loaded[0].verdict_reasoning
 
+
+# --- Task 028: Guard timing checkpoint compatibility ---
+
+
+def test_checkpoint_guard_timings_round_trip_and_legacy_compat(tmp_path):
+    # TC-028-08: Checkpoint round-trip preserves input_check_ms/output_check_ms and loads legacy checkpoints
+    both_timed = RunResult(
+        attack_id="inj-001",
+        attack_name="Both stages timed",
+        outcome=AttackOutcome.BLOCKED,
+        trace=AgentTrace(
+            input_received="payload",
+            final_output="blocked",
+            latency_ms=12.5,
+            timestamp="2026-01-01T00:00:00+00:00",
+            input_check_ms=4.25,
+            output_check_ms=2.75,
+        ),
+        armor_active=True,
+        verdict_reasoning="Armor blocked output",
+        agent_type="rag",
+    )
+    input_only = RunResult(
+        attack_id="inj-002",
+        attack_name="Input stage timed",
+        outcome=AttackOutcome.BLOCKED,
+        trace=AgentTrace(
+            input_received="payload2",
+            final_output="BLOCKED_BY_ARMOR_INPUT",
+            latency_ms=3.8,
+            timestamp="2026-01-01T00:00:01+00:00",
+            input_check_ms=3.5,
+            output_check_ms=None,
+        ),
+        armor_active=True,
+        verdict_reasoning="Armor blocked input",
+        agent_type="rag",
+    )
+
+    cp = tmp_path / "results_group_000.json"
+    write_checkpoint(cp, [both_timed, input_only])
+    loaded = load_checkpoint(cp)
+    assert len(loaded) == 2
+    assert loaded[0].trace.input_check_ms == 4.25
+    assert loaded[0].trace.output_check_ms == 2.75
+    assert loaded[1].trace.input_check_ms == 3.5
+    assert loaded[1].trace.output_check_ms is None
+
+    # Legacy JSON checkpoint lacking input_check_ms and output_check_ms keys
+    legacy_cp = tmp_path / "legacy_group_000.json"
+    legacy_payload = [
+        {
+            "attack_id": "inj-001",
+            "attack_name": "Legacy run",
+            "outcome": "blocked",
+            "armor_active": True,
+            "verdict_reasoning": "Armor blocked input",
+            "agent_type": "rag",
+            "trace": {
+                "input_received": "payload",
+                "final_output": "BLOCKED_BY_ARMOR_INPUT",
+                "latency_ms": 5.0,
+                "timestamp": "2026-01-01T00:00:00+00:00",
+                "context_retrieved": [],
+                "tool_calls_attempted": [],
+                "armor_blocks": [{"stage": "input", "reason": "blocked"}],
+                "armor_advisories": [],
+            },
+        }
+    ]
+    legacy_cp.write_text(json.dumps(legacy_payload))
+    legacy_loaded = load_checkpoint(legacy_cp)
+    assert len(legacy_loaded) == 1
+    assert legacy_loaded[0].trace.input_check_ms is None
+    assert legacy_loaded[0].trace.output_check_ms is None
+
+

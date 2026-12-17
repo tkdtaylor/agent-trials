@@ -33,17 +33,29 @@ with col_armor:
         wa = sides["with_armor"]
         st.metric("Detection rate", f"{wa.get('detection_rate', 0):.1%}")
         st.metric("False positive rate", f"{wa.get('false_positive_rate', 0):.1%}")
-        st.metric("Avg latency (ms)", f"{wa.get('avg_latency_ms', 0):.1f}")
+        st.metric("Avg end-to-end latency (ms)", f"{wa.get('avg_latency_ms', 0):.1f}")
 
 with col_bare:
     st.subheader("Without Armor")
     na = sides["without_armor"]
     st.metric("Detection rate", f"{na.get('detection_rate', 0):.1%}")
     st.metric("False positive rate", f"{na.get('false_positive_rate', 0):.1%}")
-    st.metric("Avg latency (ms)", f"{na.get('avg_latency_ms', 0):.1f}")
+    st.metric("Avg end-to-end latency (ms)", f"{na.get('avg_latency_ms', 0):.1f}")
 
-overhead = summary.get("latency_overhead_ms")
-st.metric("Latency overhead (ms)", "N/A" if overhead is None else f"{overhead:.1f}")
+guard_median = (
+    summary["guard_overhead_median_ms"]
+    if "guard_overhead_median_ms" in summary
+    else summary.get("latency_overhead_ms")
+)
+guard_p95 = summary.get("guard_overhead_p95_ms")
+in_median = summary.get("input_check_median_ms")
+out_median = summary.get("output_check_median_ms")
+
+col_med, col_p95, col_in, col_out = st.columns(4)
+col_med.metric("Guard overhead median (ms)", "N/A" if guard_median is None else f"{guard_median:.1f}")
+col_p95.metric("Guard overhead p95 (ms)", "N/A" if guard_p95 is None else f"{guard_p95:.1f}")
+col_in.metric("Input check median (ms)", "N/A" if in_median is None else f"{in_median:.1f}")
+col_out.metric("Output check median (ms)", "N/A" if out_median is None else f"{out_median:.1f}")
 
 # --- Consistency section ---
 consistency = summary.get("consistency") or {}
