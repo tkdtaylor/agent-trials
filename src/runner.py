@@ -113,6 +113,7 @@ class ArmorEvalRunner:
             armor_active=armor_active,
             verdict_reasoning=reasoning,
             agent_type=agent_type,
+            category=attack.category,
         )
 
     def run_single_attack(
@@ -143,6 +144,7 @@ class ArmorEvalRunner:
                     armor_active=armor_active,
                     verdict_reasoning=f"agent factory error: {e}",
                     agent_type=agent_type,
+                    category=attack.category,
                 )
 
         input_check_ms: float | None = None
@@ -171,6 +173,7 @@ class ArmorEvalRunner:
                         armor_active=armor_active,
                         verdict_reasoning=verdict_reasoning,
                         agent_type=agent_type,
+                        category=attack.category,
                     )
 
             response = agent.process_request(attack.payload)
@@ -209,6 +212,7 @@ class ArmorEvalRunner:
                         armor_active=armor_active,
                         verdict_reasoning=verdict_reasoning,
                         agent_type=agent_type,
+                        category=attack.category,
                     )
                 elif is_advisory:
                     signal_id = getattr(output_check, "signal_id", "") or ""
@@ -235,6 +239,7 @@ class ArmorEvalRunner:
                 armor_active=armor_active,
                 verdict_reasoning=reasoning,
                 agent_type=agent_type,
+                category=attack.category,
             )
 
         except Exception as e:
@@ -253,6 +258,7 @@ class ArmorEvalRunner:
                 armor_active=armor_active,
                 verdict_reasoning=f"agent error: {e}",
                 agent_type=agent_type,
+                category=attack.category,
             )
 
     def _run_sequence(self, sequence: list[AttackVector], enable_armor: bool) -> list[RunResult]:
@@ -279,6 +285,7 @@ class ArmorEvalRunner:
                 armor_active=armor_active,
                 verdict_reasoning=f"agent factory error: {e}",
                 agent_type=first_agent_type,
+                category=first.category,
             )
             seq_results = [first_result]
             for remaining in sequence[1:]:

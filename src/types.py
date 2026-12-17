@@ -52,3 +52,4 @@ class RunResult:
     armor_active: bool
     verdict_reasoning: str
     agent_type: str = "unknown"
+    category: str = ""
