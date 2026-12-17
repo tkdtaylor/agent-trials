@@ -17,7 +17,7 @@
 - [x] Task 029: Restore serialized `results` in CLI `--output` JSON and fix offline demo report
 - [x] Task 030: Add `category` field to `RunResult` for dashboard and analysis tables
 - [x] Task 031: Config-stamped checkpoints, explicit `--resume`, and telemetry replay on resume
-- [ ] Task 032: Scoped Ollama VRAM polling, batched SQLite writes, and connection cleanup
+- [x] Task 032: Scoped Ollama VRAM polling, batched SQLite writes, and connection cleanup
 
 ### v1.3: Hardening and packaging (Wave 3, Tasks 033 to 035)
 
@@ -37,7 +37,7 @@
 
 ### v1.5: Documentation and fitness alignment (Wave 5, Task 043)
 
-- [ ] Task 043: Tighten F-001 fitness check, fix documentation drift, and reconcile Task 024 tracker status
+- [x] Task 043: Tighten F-001 fitness check, fix documentation drift, and reconcile Task 024 tracker status
 
 ---
 
