@@ -27,13 +27,14 @@ See `interfaces.md` CLI section for flags passed to benchmark runs. Key runtime 
 |-----------|-----------|---------|--------|
 | `enable_armor` | `run_single_attack(attack, enable_armor=True)` | `True` | Toggle Armor for a single run |
 | `iterations` | `run_benchmark(attacks, iterations=1, concurrency=1)` or `--iterations` CLI flag | `5` (CLI), `1` (API) | Number of benchmark repetitions |
-| `group_size` | `--group-size` CLI flag | `8` | Number of attacks per group (for checkpoint-based resumption) |
+| `group_size` | `--group-size` CLI flag | `8` | Number of attacks per group written into config-stamped `{output.stem}_group_{NNN}.json` checkpoints |
 | `concurrency` | `run_benchmark(attacks, iterations=1, concurrency=1)` or `--concurrency` CLI flag | `1` | Maximum concurrent worker threads for independent `(iteration, sequence, pass)` work units; raises `ValueError` (API) or exits 1 (CLI) if `< 1`, and clamps to `1` with a stderr warning when `--backend llamacpp` |
 | `--rag-docs` | CLI flag | `fixtures/rag_docs.yaml` (when omitted) | Path to RAG knowledge-base YAML/JSON file or directory of `.txt`/`.md` files |
 | `--tools` | CLI flag | `fixtures/tools.yaml` (when omitted) | Path to tool definitions YAML/JSON file wired into decision, simulated execution, and Docker sandbox |
 | `--judge-mode` | CLI flag | `deterministic` | Judging strategy: `deterministic`, `llm`, or `hybrid` |
 | `--judge-model` | CLI flag | `None` (reuses `--backend`) | Optional Ollama model override for `LLMJudge` in `llm` or `hybrid` mode |
 | `--db` | CLI flag | `runs.db` | SQLite telemetry file path; written by `RunRecorder` in `src/telemetry.py` |
+| `--resume` | CLI flag | `False` | Explicitly reuse matching config-stamped group checkpoints for `--output` and replay resumed rows into SQLite `run_attacks`; without `--resume`, prior checkpoints for `--output` are removed and overwritten; with `--resume`, any mismatched or legacy digest-less checkpoint exits 1 |
 
 ### Judge modes
 

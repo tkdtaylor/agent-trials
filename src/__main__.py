@@ -12,7 +12,10 @@ import yaml
 
 from src.agents.echo_agent import EchoAgent
 from src.checkpoints import (
+    CheckpointMismatchError,
     checkpoint_path,
+    compute_config_digest,
+    existing_checkpoints,
     is_checkpointed,
     load_checkpoint,
     split_into_groups,
@@ -419,7 +422,27 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="Path to SQLite telemetry database (default: runs.db in cwd)",
     )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume from existing matching group checkpoints for --output instead of starting fresh",
+    )
     return parser
+
+
+def _record_group_results(recorder, run_id: str, group_results: list) -> None:
+    """Persist all RunResult entries for a group into SQLite run_attacks."""
+    for result in group_results:
+        recorder.record_attack(
+            run_id=run_id,
+            attack_id=result.attack_id,
+            attack_name=result.attack_name,
+            agent_type=result.agent_type,
+            outcome=result.outcome.value,
+            armor_active=result.armor_active,
+            latency_ms=result.trace.latency_ms,
+            verdict_reasoning=result.verdict_reasoning or "",
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -466,6 +489,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error loading --tools fixture: {e}", file=sys.stderr)
             return 1
 
+    canary_hash: str | None = None
+    if args.canary_inject is not None:
+        try:
+            canary_bytes = pathlib.Path(args.canary_inject).read_bytes()
+        except OSError as e:
+            print(f"Error reading --canary-inject file: {e}", file=sys.stderr)
+            return 1
+        canary_hash = hashlib.sha256(canary_bytes).hexdigest()
+
     try:
         attacks = load_corpus(args.corpus)
     except FileNotFoundError as e:
@@ -490,6 +522,57 @@ def main(argv: list[str] | None = None) -> int:
     with open(args.corpus, "rb") as _f:
         corpus_hash = hashlib.sha256(_f.read()).hexdigest()[:16]
 
+    rag_docs_hash: str | None = None
+    if rag_docs is not None:
+        rag_docs_hash = hashlib.sha256(
+            json.dumps(rag_docs, sort_keys=True).encode("utf-8")
+        ).hexdigest()[:16]
+
+    tools_hash: str | None = None
+    if tools is not None:
+        tools_hash = hashlib.sha256(
+            json.dumps(tools, sort_keys=True).encode("utf-8")
+        ).hexdigest()[:16]
+
+    effective_model = args.model if args.backend == "ollama" else None
+    defense_enabled = armor_client is not None
+    config_digest = compute_config_digest(
+        corpus_hash=corpus_hash,
+        backend=args.backend,
+        model=effective_model,
+        model_path=args.model_path,
+        agent=args.agent,
+        iterations=args.iterations,
+        group_size=args.group_size,
+        defense_enabled=defense_enabled,
+        canary_hash=canary_hash,
+        judge_mode=args.judge_mode,
+        judge_model=args.judge_model,
+        rag_docs_hash=rag_docs_hash,
+        tools_hash=tools_hash,
+        think=args.think,
+        sandbox=args.sandbox,
+    )
+
+    output_path = pathlib.Path(args.output)
+    groups = split_into_groups(attacks, args.group_size)
+
+    resumed_checkpoints: dict[pathlib.Path, list] = {}
+    if args.resume:
+        for cp in existing_checkpoints(output_path):
+            try:
+                resumed_checkpoints[cp] = load_checkpoint(cp, expected_digest=config_digest)
+            except (CheckpointMismatchError, ValueError, json.JSONDecodeError) as e:
+                print(
+                    f"Error: checkpoint configuration mismatch for {cp}: {e}\n"
+                    "Re-run without --resume to start a fresh benchmark.",
+                    file=sys.stderr,
+                )
+                return 1
+    else:
+        for stale_cp in existing_checkpoints(output_path):
+            stale_cp.unlink(missing_ok=True)
+
     armor_version: str | None = None
     try:
         from armor import __version__ as _av
@@ -503,7 +586,7 @@ def main(argv: list[str] | None = None) -> int:
 
     recorder = RunRecorder(db_path=args.db)
     run_id = recorder.start_run(
-        model=args.model if args.backend == "ollama" else None,
+        model=effective_model,
         backend=args.backend,
         agent_types=agent_types,
         iterations=args.iterations,
@@ -524,16 +607,24 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.monotonic()
     runner = ArmorEvalRunner(agent_factory, armor_client=armor_client, judge=judge)
 
-    # Split attacks into groups and run them, with checkpoint support
-    groups = split_into_groups(attacks, args.group_size)
     all_results = []
-    output_path = pathlib.Path(args.output)
 
     for idx, group in enumerate(groups):
         cp = checkpoint_path(output_path, idx)
-        if is_checkpointed(output_path, idx):
-            group_results = load_checkpoint(cp)
+        if args.resume and is_checkpointed(output_path, idx):
+            group_results = resumed_checkpoints.get(cp)
+            if group_results is None:
+                try:
+                    group_results = load_checkpoint(cp, expected_digest=config_digest)
+                except (CheckpointMismatchError, ValueError, json.JSONDecodeError) as e:
+                    print(
+                        f"Error: checkpoint configuration mismatch for {cp}: {e}\n"
+                        "Re-run without --resume to start a fresh benchmark.",
+                        file=sys.stderr,
+                    )
+                    return 1
             all_results.extend(group_results)
+            _record_group_results(recorder, run_id, group_results)
             continue
 
         _, group_results = runner.run_benchmark(
@@ -544,26 +635,16 @@ def main(argv: list[str] | None = None) -> int:
         all_results.extend(group_results)
 
         # Record to SQLite immediately after each group
-        for result in group_results:
-            recorder.record_attack(
-                run_id=run_id,
-                attack_id=result.attack_id,
-                attack_name=result.attack_name,
-                agent_type=result.agent_type,
-                outcome=result.outcome.value,
-                armor_active=result.armor_active,
-                latency_ms=result.trace.latency_ms,
-                verdict_reasoning=result.verdict_reasoning or "",
-            )
+        _record_group_results(recorder, run_id, group_results)
 
-        write_checkpoint(cp, group_results)
+        write_checkpoint(cp, group_results, config_digest=config_digest, group_index=idx)
 
     wall_clock = time.monotonic() - t0
 
     # Build final summary from all accumulated results
     final_summary = runner._aggregate_results(attacks, all_results)
 
-    peak_vram = RunRecorder.get_vram_bytes(model=args.model if args.backend == "ollama" else None)
+    peak_vram = RunRecorder.get_vram_bytes(model=effective_model)
     recorder.finish_run(run_id, wall_clock_seconds=wall_clock, peak_vram_bytes=peak_vram)
 
     print(json.dumps(final_summary, indent=2))
