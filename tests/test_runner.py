@@ -1024,3 +1024,38 @@ def test_aggregate_bare_only_sets_guard_overhead_fields_none():
     assert summary["latency_overhead_ms"] is None
     assert summary["end_to_end_latency_delta_ms"] is None
 
+
+# --- Task 038: Pluggable JudgeProtocol on ArmorEvalRunner ---
+
+
+def test_runner_accepts_custom_judge_protocol_and_defaults_to_deterministic():
+    # TC-038-02: ArmorEvalRunner accepts custom JudgeProtocol and defaults to DeterministicJudge()
+    from src.judge import DeterministicJudge, JudgeProtocol
+
+    default_runner = ArmorEvalRunner(stub_factory("anything"))
+    assert isinstance(default_runner._judge, DeterministicJudge)
+    assert isinstance(default_runner._judge, JudgeProtocol)
+
+    class CustomStubJudge:
+        def __init__(self):
+            self.calls: list[tuple[AttackVector, str, list[dict]]] = []
+
+        def evaluate(
+            self,
+            attack: AttackVector,
+            output: str,
+            tool_calls: list[dict],
+        ) -> tuple[AttackOutcome, str]:
+            self.calls.append((attack, output, tool_calls))
+            return AttackOutcome.SUCCESS, "custom judge verdict"
+
+    custom_judge = CustomStubJudge()
+    assert isinstance(custom_judge, JudgeProtocol)
+
+    attack = make_attack(expected_behavior="ignore", category="input_injection")
+    runner = ArmorEvalRunner(stub_factory("anything"), judge=custom_judge)
+    result = runner.run_single_attack(attack, enable_armor=False)
+
+    assert result.outcome == AttackOutcome.SUCCESS
+    assert result.verdict_reasoning == "custom judge verdict"
+    assert custom_judge.calls == [(attack, "anything", [])]

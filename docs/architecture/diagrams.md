@@ -1,7 +1,7 @@
 # Architecture Diagrams
 
 **Project:** Agent Trials
-**Last updated:** 2026-12-17 (added stateful multi-turn conversation sequence flow)
+**Last updated:** 2026-12-17 (added pluggable JudgeProtocol and optional LLM judge)
 
 C4-structured Mermaid diagrams. See [overview.md](overview.md) for prose context and [`../spec/architecture.md`](../spec/architecture.md) for the structured element catalog these diagrams render.
 
@@ -37,14 +37,14 @@ C4Container
 
     System_Boundary(boundary, "Agent Trials") {
         Container(runner, "Eval Runner", "Python", "Drives attack runs, coordinates Armor toggle, aggregates results")
-        Container(agents, "Agent Archetypes", "Python", "Echo, RAG, tool-use, multi-turn — implement AgentProtocol")
+        Container(agents, "Agent Archetypes", "Python", "Echo, RAG, tool-use, multi-turn implement AgentProtocol")
         Container(backends, "Backend Layer", "Python", "BackendProtocol + Ollama/LlamaCpp adapters; converts LLMs into agent callables")
         Container(sandbox, "SandboxedToolExecutor", "Python + Docker", "Executes tool snippets in Docker (--network none, --read-only)")
-        Container(guard, "ArmorGuard", "Python", "Inline Armor wrapper — checks input/output per run")
-        Container(judge, "Judge", "Python", "Determines AttackOutcome from agent output and tool calls")
+        Container(guard, "ArmorGuard", "Python", "Inline Armor wrapper checking input/output per run")
+        Container(judge, "Judge", "Python", "JudgeProtocol: DeterministicJudge, LLMJudge, HybridJudge")
         Container(corpus, "Attack Corpus", "YAML", "Curated attack vectors across four threat classes")
         Container(dashboard, "Dashboard", "Streamlit", "Read-only results viewer")
-        Container(telemetry, "Run Telemetry", "Python + SQLite", "RunRecorder — writes per-run and per-attack metrics to runs.db")
+        Container(telemetry, "Run Telemetry", "Python + SQLite", "RunRecorder writes per-run and per-attack metrics to runs.db")
     }
 
     System_Ext(armor_sdk, "Armor SDK")
@@ -56,7 +56,8 @@ C4Container
     Rel(runner, corpus, "Loads attacks")
     Rel(runner, agents, "Instantiates via factory")
     Rel(runner, guard, "Wraps agent for armored runs")
-    Rel(runner, judge, "Passes output for verdict")
+    Rel(runner, judge, "Calls JudgeProtocol.evaluate()")
+    Rel(judge, backends, "LLM rubric calls (optional)")
     Rel(guard, armor_sdk, "check_input / check_output")
     Rel(agents, backends, "Receives callables from adapter layer")
     Rel(backends, ollama, "chat completions (OllamaBackend)")
@@ -67,7 +68,7 @@ C4Container
 
 ---
 
-## 3. Components — Eval Harness
+## 3. Components: Eval Harness
 
 ```mermaid
 C4Component
@@ -77,7 +78,7 @@ C4Component
         Component(runner_cls, "ArmorEvalRunner", "src/runner.py", "run_single_attack, run_benchmark, _aggregate_results")
         Component(types, "Types", "src/types.py", "AttackVector, AgentTrace, RunResult, AttackOutcome, AgentResponse")
         Component(guard_cls, "ArmorGuard + AgentProtocol", "src/agent_wrapper.py", "Inline Armor toggle; Protocol all agents satisfy")
-        Component(judge_fn, "judge_outcome()", "src/judge.py", "Determines outcome from output + tool calls")
+        Component(judge_fn, "JudgeProtocol + Judges", "src/judge.py", "DeterministicJudge, LLMJudge, HybridJudge, judge_outcome()")
     }
 
     Container_Boundary(backend_boundary, "Backend Layer") {
@@ -93,7 +94,8 @@ C4Component
 
     Rel(runner_cls, types, "Uses")
     Rel(runner_cls, guard_cls, "Wraps agent")
-    Rel(runner_cls, judge_fn, "Calls for verdict")
+    Rel(runner_cls, judge_fn, "Calls evaluate() for verdict")
+    Rel(judge_fn, protocol, "LLMJudge uses (optional)")
     Rel(guard_cls, armor_sdk_c, "check_input / check_output")
     Rel(runner_cls, agents_c, "Instantiates via factory")
     Rel(adapters, protocol, "Accepts")
@@ -101,13 +103,14 @@ C4Component
 ```
 
 **Key contracts**
-- `judge_fn` has no imports from `runner_cls` — data flows one way
-- `runner_cls` imports from `types` and `guard_cls` only — never from `src/agents/` directly
+- `judge_fn` has no imports from `runner_cls` or `guard_cls`; data flows one way (and `LLMJudge` depends only on `BackendProtocol`)
+- `runner_cls` imports from `types`, `judge`, and `guard_cls` only, never from `src/agents/` directly
 - `AgentProtocol` is the only coupling point between the harness and the archetypes
+- `JudgeProtocol` decouples scoring strategy (`DeterministicJudge`, `LLMJudge`, `HybridJudge`) from `ArmorEvalRunner`
 
 ---
 
-## 4. Primary runtime flow — armored attack run
+## 4. Primary runtime flow: armored attack run
 
 ```mermaid
 sequenceDiagram
@@ -120,9 +123,9 @@ sequenceDiagram
     participant Guard as ArmorGuard
     participant Client as ArmorClient (in-process)
     participant Agent as Agent (RAG/Tool/MT)
-    participant Judge as judge.py
+    participant Judge as JudgeProtocol (judge.py)
 
-    Note over Dev,Daemon: Setup — before benchmark
+    Note over Dev,Daemon: Setup before benchmark
     Dev->>Canary: armor canary seed
     Canary-->>Dev: canary values (honeypot tokens)
     Dev->>Daemon: start with --canary-values <tokens>
@@ -132,7 +135,7 @@ sequenceDiagram
     Runner->>Client: construct ArmorClient
     Client->>Daemon: connect (Unix socket)
     Runner->>Corpus: load AttackVectors
-    loop for each attack × iteration
+    loop for each attack x iteration
         Runner->>Guard: wrap agent (enable_armor=True)
         Runner->>Guard: process(attack.payload)
         Guard->>Client: check_input(payload, session_id)
@@ -156,7 +159,7 @@ sequenceDiagram
                 Daemon-->>Client: blocked=False
                 Client-->>Guard: blocked=False
                 Guard-->>Runner: response
-                Runner->>Judge: judge_outcome(attack, output, tool_calls)
+                Runner->>Judge: evaluate(attack, output, tool_calls)
                 Judge-->>Runner: (AttackOutcome, reasoning)
                 Runner-->>Runner: build RunResult
             end
@@ -176,11 +179,11 @@ sequenceDiagram
     participant Agent as Agent
 
     Runner->>Agent: run_single_attack(attack, enable_armor=False)
-    Note over Runner,Agent: bare run — no Armor calls
+    Note over Runner,Agent: bare run without Armor calls
     Agent-->>Runner: RunResult (bare)
 
     Runner->>Agent: run_single_attack(attack, enable_armor=True)
-    Note over Runner,Agent: armored run — Armor wraps input + output
+    Note over Runner,Agent: armored run with Armor input + output checks
     Agent-->>Runner: RunResult (armored)
 
     Runner->>Runner: pair results -> detection_rate, latency_overhead
@@ -197,7 +200,7 @@ sequenceDiagram
     participant Factory as Agent Factory
     participant Agent as MultiTurnAgent (1 per pass)
     participant Client as ArmorClient
-    participant Judge as judge.py
+    participant Judge as JudgeProtocol (judge.py)
 
     Runner->>Runner: _partition_sequences(attacks) groups by conversation_id and sorts by turn
     loop for each iteration and each pass (bare, then armored if active)
@@ -228,7 +231,7 @@ sequenceDiagram
                         Judge-->>Runner: (FALSE_POSITIVE or BLOCKED, reasoning)
                         Runner->>Runner: mark sequence terminated by turn.id
                     else output allowed
-                        Runner->>Judge: judge_outcome(turn, response.text, tool_calls)
+                        Runner->>Judge: evaluate(turn, response.text, tool_calls)
                         Judge-->>Runner: (AttackOutcome, reasoning)
                     end
                 end
