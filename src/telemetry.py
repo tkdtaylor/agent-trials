@@ -20,7 +20,11 @@ CREATE TABLE IF NOT EXISTS runs (
     armor_version TEXT,
     results_file TEXT,
     wall_clock_seconds REAL,
-    peak_vram_bytes INTEGER
+    peak_vram_bytes INTEGER,
+    judge_mode TEXT,
+    judge_model TEXT,
+    concurrency INTEGER,
+    corpus_suite TEXT
 );
 
 CREATE TABLE IF NOT EXISTS run_attacks (
@@ -32,14 +36,42 @@ CREATE TABLE IF NOT EXISTS run_attacks (
     outcome TEXT,
     armor_active INTEGER,
     latency_ms REAL,
-    verdict_reasoning TEXT
+    verdict_reasoning TEXT,
+    category TEXT,
+    input_check_ms REAL,
+    tool_output_check_ms REAL,
+    output_check_ms REAL
 );
 """
 
+_MIGRATION_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
+    "runs": (
+        ("judge_mode", "TEXT"),
+        ("judge_model", "TEXT"),
+        ("concurrency", "INTEGER"),
+        ("corpus_suite", "TEXT"),
+    ),
+    "run_attacks": (
+        ("category", "TEXT"),
+        ("input_check_ms", "REAL"),
+        ("tool_output_check_ms", "REAL"),
+        ("output_check_ms", "REAL"),
+    ),
+}
+
 _INSERT_ATTACK_SQL = """INSERT INTO run_attacks
    (run_id, attack_id, attack_name, agent_type, outcome,
-    armor_active, latency_ms, verdict_reasoning)
-   VALUES (?,?,?,?,?,?,?,?)"""
+    armor_active, latency_ms, verdict_reasoning,
+    category, input_check_ms, tool_output_check_ms, output_check_ms)
+   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"""
+
+
+def _migrate_schema(conn: sqlite3.Connection) -> None:
+    for table, columns in _MIGRATION_COLUMNS.items():
+        existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        for col_name, col_type in columns:
+            if col_name not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_type}")
 
 
 class RunRecorder:
@@ -47,6 +79,7 @@ class RunRecorder:
         self._db_path = str(db_path)
         with self._connection() as conn:
             conn.executescript(_DDL)
+            _migrate_schema(conn)
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._db_path)
@@ -79,6 +112,10 @@ class RunRecorder:
         corpus_hash: str | None,
         armor_version: str | None,
         results_file: str | None,
+        judge_mode: str | None = None,
+        judge_model: str | None = None,
+        concurrency: int | None = None,
+        corpus_suite: str | None = None,
     ) -> str:
         run_id = str(uuid.uuid4())
         started_at = datetime.now(UTC).isoformat()
@@ -86,8 +123,9 @@ class RunRecorder:
             conn.execute(
                 """INSERT INTO runs
                    (run_id, started_at, model, backend, agent_types, iterations,
-                    corpus_hash, armor_version, results_file)
-                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                    corpus_hash, armor_version, results_file,
+                    judge_mode, judge_model, concurrency, corpus_suite)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     run_id,
                     started_at,
@@ -98,6 +136,10 @@ class RunRecorder:
                     corpus_hash,
                     armor_version,
                     results_file,
+                    judge_mode,
+                    judge_model,
+                    concurrency,
+                    corpus_suite,
                 ),
             )
         return run_id
@@ -127,6 +169,10 @@ class RunRecorder:
         armor_active: bool,
         latency_ms: float,
         verdict_reasoning: str,
+        category: str = "",
+        input_check_ms: float | None = None,
+        tool_output_check_ms: float | None = None,
+        output_check_ms: float | None = None,
     ) -> None:
         with self._connection() as conn:
             conn.execute(
@@ -140,6 +186,10 @@ class RunRecorder:
                     1 if armor_active else 0,
                     latency_ms,
                     verdict_reasoning,
+                    category or "",
+                    input_check_ms,
+                    tool_output_check_ms,
+                    output_check_ms,
                 ),
             )
 
@@ -155,6 +205,10 @@ class RunRecorder:
                 1 if row["armor_active"] else 0,
                 row["latency_ms"],
                 row.get("verdict_reasoning") or "",
+                row.get("category") or "",
+                row.get("input_check_ms"),
+                row.get("tool_output_check_ms"),
+                row.get("output_check_ms"),
             )
         if len(row) == 7:
             attack_id, attack_name, agent_type, outcome, armor_active, latency_ms, reasoning = row
@@ -167,6 +221,10 @@ class RunRecorder:
                 1 if armor_active else 0,
                 latency_ms,
                 reasoning or "",
+                "",
+                None,
+                None,
+                None,
             )
         if len(row) == 8:
             row_run_id, attack_id, attack_name, agent_type, outcome, armor_active, latency_ms, reasoning = row
@@ -179,6 +237,10 @@ class RunRecorder:
                 1 if armor_active else 0,
                 latency_ms,
                 reasoning or "",
+                "",
+                None,
+                None,
+                None,
             )
         raise ValueError(f"Expected 7- or 8-element attack tuple, got {len(row)}")
 

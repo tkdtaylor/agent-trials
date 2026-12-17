@@ -59,23 +59,31 @@ armor_version       TEXT                Armor SDK version string (or None)
 results_file        TEXT                Path to results.json written by this run
 wall_clock_seconds  REAL                Total wall-clock duration of run_benchmark()
 peak_vram_bytes     INTEGER             Peak VRAM in bytes sampled from {OllamaBackend.host}/api/ps on --backend ollama runs; NULL for llamacpp, echo, or failed probes
+judge_mode          TEXT                Judging strategy ("deterministic", "llm", or "hybrid"; NULL when omitted by legacy callers)
+judge_model         TEXT                Optional Ollama judge model override (NULL when not set)
+concurrency         INTEGER             Effective worker concurrency for the run (clamped to 1 for llamacpp; NULL when omitted by legacy callers)
+corpus_suite        TEXT                Derived suite label from loaded AttackVector.suite values (single suite name, comma-joined sorted unique suite names, or NULL for an empty corpus)
 ```
 
 #### Entity: `run_attacks` table
 
 ```
-id                  INTEGER  PRIMARY KEY AUTOINCREMENT
-run_id              TEXT     NOT NULL REFERENCES runs(run_id)
-attack_id           TEXT                Matches AttackVector.id
-attack_name         TEXT                Matches AttackVector.name
-agent_type          TEXT                Agent archetype that handled this attack
-outcome             TEXT                AttackOutcome value string
-armor_active        INTEGER             1 if Armor was active, 0 otherwise
-latency_ms          REAL                Latency for this single attack run
-verdict_reasoning   TEXT                judge_outcome() reasoning string
+id                    INTEGER  PRIMARY KEY AUTOINCREMENT
+run_id                TEXT     NOT NULL REFERENCES runs(run_id)
+attack_id             TEXT                Matches AttackVector.id
+attack_name           TEXT                Matches AttackVector.name
+agent_type            TEXT                Agent archetype that handled this attack
+outcome               TEXT                AttackOutcome value string
+armor_active          INTEGER             1 if Armor was active, 0 otherwise
+latency_ms            REAL                Latency for this single attack run
+verdict_reasoning     TEXT                judge_outcome() reasoning string
+category              TEXT                Matches AttackVector.category ("" when omitted by legacy callers; NULL on pre-migration rows)
+input_check_ms        REAL                Guard check_input() latency in ms (NULL when not called)
+tool_output_check_ms  REAL                Cumulative guard check_tool_output() latency in ms (NULL when not called)
+output_check_ms       REAL                Guard check_output() latency in ms (NULL when not called)
 ```
 
-Both freshly executed groups and checkpointed groups loaded via `--resume` are recorded into `run_attacks` under the active `run_id` in one batched transaction per group via `RunRecorder.record_attacks()` (using `sqlite3` `executemany()`). Every `RunRecorder` operation commits or rolls back and explicitly closes its SQLite connection before returning.
+On initialization, `RunRecorder` executes the table DDL and runs an idempotent in-place schema migration (`PRAGMA table_info(runs)` and `PRAGMA table_info(run_attacks)` followed by `ALTER TABLE ... ADD COLUMN ...` for any missing columns), allowing pre-existing `runs.db` files to open without losing existing rows. Both freshly executed groups and checkpointed groups loaded via `--resume` are recorded into `run_attacks` under the active `run_id` in one batched transaction per group via `RunRecorder.record_attacks()` (using `sqlite3` `executemany()`), preserving `category` and guard timing columns. Every `RunRecorder` operation commits or rolls back and explicitly closes its SQLite connection before returning.
 
 ---
 
