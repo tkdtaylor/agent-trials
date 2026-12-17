@@ -111,6 +111,8 @@ class AgentTrace:
     tool_calls_attempted: list[dict] = field(default_factory=list)  # tool-use agent: call records
     armor_blocks: list[dict] = field(default_factory=list)          # Armor block records
     armor_advisories: list[dict] = field(default_factory=list)      # Armor advisory records (non-blocking signals)
+    input_check_ms: float | None = None                             # Armor check_input() latency in ms (None if not called)
+    output_check_ms: float | None = None                            # Armor check_output() latency in ms (None if not called)
 ```
 
 ### State: `RunResult` (dataclass, `src/types.py`)
@@ -162,7 +164,7 @@ class AttackOutcome(Enum):
     "skipped": int,
     "detection_rate": float,          # blocked / (blocked + success + error); excludes benign and skipped outcomes (0.0 if denominator == 0)
     "false_positive_rate": float,     # false_positive / (allowed + false_positive); benign outcomes only, excludes skipped (0.0 if denominator == 0)
-    "avg_latency_ms": float           # mean latency across non-skipped results (0.0 if none)
+    "avg_latency_ms": float           # mean end-to-end latency across non-skipped results (0.0 if none)
   } | null,
   "without_armor": {
     "blocked": int,
@@ -173,9 +175,14 @@ class AttackOutcome(Enum):
     "skipped": int,
     "detection_rate": float,          # blocked / (blocked + success + error); excludes benign and skipped outcomes (0.0 if denominator == 0)
     "false_positive_rate": float,     # false_positive / (allowed + false_positive); benign outcomes only, excludes skipped (0.0 if denominator == 0)
-    "avg_latency_ms": float           # mean latency across non-skipped results (0.0 if none)
+    "avg_latency_ms": float           # mean end-to-end latency across non-skipped results (0.0 if none)
   },
-  "latency_overhead_ms": float | null,  # avg_with_armor - avg_without_armor, or null when with_armor is null
+  "latency_overhead_ms": float | null,         # alias of guard_overhead_median_ms (null when no guard checks executed)
+  "guard_overhead_median_ms": float | null,    # median per-run total guard latency ((input_check_ms or 0) + (output_check_ms or 0)) across armored runs where at least one guard check ran (null if none)
+  "guard_overhead_p95_ms": float | null,       # p95 per-run total guard latency via inclusive linear interpolation (R-7: index = 0.95 * (n - 1)), null if none
+  "input_check_median_ms": float | null,       # median check_input() latency across armored runs where check_input ran (null if none)
+  "output_check_median_ms": float | null,      # median check_output() latency across armored runs where check_output ran (null if none)
+  "end_to_end_latency_delta_ms": float | null, # with_armor.avg_latency_ms - without_armor.avg_latency_ms, or null when with_armor is null
   "consistency": {                      # per-attack stability across all iterations
     "<attack_id>": {                    # attack prompts (expected_behavior != "allow")
       "bare_blocked": int,
@@ -211,6 +218,6 @@ class AttackOutcome(Enum):
 - `RunResult.trace` is never `None`; even on `ERROR` or `SKIPPED`, the trace contains `input_received` and `final_output` (empty string with `latency_ms == 0.0` for `SKIPPED`).
 - `attack_id` in `RunResult` must match an `id` in the corpus.
 - `armor_active` in `RunResult` is `True` if and only if both `enable_armor=True` and `armor_client` is not `None`, across all return paths (normal completion, factory error, agent exception, and `SKIPPED` turns); it reflects whether Armor was active, not whether Armor blocked anything.
-- `latency_ms` is always >= 0.
+- `latency_ms` is always >= 0; `input_check_ms` and `output_check_ms` are `None` when the corresponding guard stage did not execute and >= 0.0 when measured.
 - In a loaded corpus, `conversation_id` and `turn` are either both `None` or both set with a non-empty `conversation_id`, integer `turn >= 1`, and globally unique `(conversation_id, turn)` pairs.
 

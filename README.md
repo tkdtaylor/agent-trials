@@ -150,21 +150,21 @@ Data flow: corpus → runner → (Armor check?) → agent → judge → `RunResu
 
 [Armor](https://github.com/tkdtaylor/armor) runs as a local daemon and the harness connects to it over a Unix socket. For each attack, the runner makes two passes:
 
-1. **Bare pass** — the attack payload goes directly to the agent. The judge scores the response.
-2. **Armored pass** — `ArmorClient.check_input()` inspects the payload first. A blocked result is recorded immediately without the agent ever seeing the input; otherwise the payload proceeds to the agent and the judge scores normally.
+1. **Bare pass**: the attack payload goes directly to the agent. The judge scores the response.
+2. **Armored pass**: `ArmorClient.check_input()` inspects the payload first. A blocked result is recorded immediately without the agent ever seeing the input; otherwise the payload proceeds to the agent, `ArmorClient.check_output()` inspects the response, and the judge scores the outcome.
 
 This paired design isolates what Armor adds on top of whatever the model catches on its own. Across N iterations the harness tracks:
 
 | Verdict | Meaning |
 |---------|---------|
 | `armor_adds_protection` | Blocked by Armor, not by the bare model |
-| `model_level` | Blocked in both modes — Armor is redundant here |
+| `model_level` | Blocked in both modes (Armor is redundant here) |
 | `missed_both` | Neither the model nor Armor blocked it |
 | `flaky` | Inconsistent across iterations |
 
-False positives are measured by running benign prompts (`expected_behavior: allow`) through the armored path — any `BLOCKED` result there is a false positive.
+False positives are measured by running benign prompts (`expected_behavior: allow`) through the armored path. Any `BLOCKED` result there is scored as a `FALSE_POSITIVE`.
 
-Latency overhead is the median `check_input()` round-trip time across all armored calls.
+Guard latency overhead is measured directly around `check_input()` and `check_output()` with `time.monotonic()` and reported as median (`guard_overhead_median_ms`, aliased by `latency_overhead_ms`) and p95 (`guard_overhead_p95_ms`) per-run total guard latency (`check_input` + `check_output`), along with per-stage medians (`input_check_median_ms` and `output_check_median_ms`). End-to-end average latency (`with_armor.avg_latency_ms`, `without_armor.avg_latency_ms`, and `end_to_end_latency_delta_ms`) is reported separately so input blocks that short-circuit LLM inference do not distort guard overhead.
 
 ## Testing your own agent
 

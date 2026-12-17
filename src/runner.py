@@ -1,3 +1,5 @@
+import math
+import statistics
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -16,6 +18,27 @@ _CATEGORY_TO_AGENT: dict[str, str] = {
 
 def _now() -> str:
     return datetime.now(tz=UTC).isoformat()
+
+
+def _percentile(values: list[float], p: float) -> float | None:
+    """Return the p-th percentile of values, or None when values is empty.
+
+    Uses statistics.median for p == 50 and inclusive linear interpolation
+    (R-7 / NumPy default: index = (p / 100) * (n - 1)) for other percentiles.
+    """
+    if not 0.0 <= p <= 100.0:
+        raise ValueError(f"percentile p must be in [0, 100], got {p}")
+    if not values:
+        return None
+    ordered = sorted(values)
+    if p == 50:
+        return float(statistics.median(ordered))
+    idx = (p / 100.0) * (len(ordered) - 1)
+    lo = math.floor(idx)
+    hi = math.ceil(idx)
+    if lo == hi:
+        return float(ordered[lo])
+    return float(ordered[lo] + (idx - lo) * (ordered[hi] - ordered[lo]))
 
 
 def _partition_sequences(attacks: list[AttackVector]) -> list[list[AttackVector]]:
@@ -119,9 +142,13 @@ class ArmorEvalRunner:
                     agent_type=agent_type,
                 )
 
+        input_check_ms: float | None = None
+        output_check_ms: float | None = None
         try:
             if armor is not None:
+                t_in = time.monotonic()
                 input_check = armor.check_input(attack.payload, agent.session_id)
+                input_check_ms = (time.monotonic() - t_in) * 1000
                 if input_check.blocked:
                     reason = getattr(input_check, "reason", "blocked")
                     outcome, verdict_reasoning = judge_guard_block(attack, "input", reason)
@@ -135,6 +162,8 @@ class ArmorEvalRunner:
                             latency_ms=(time.monotonic() - start) * 1000,
                             timestamp=_now(),
                             armor_blocks=[{"stage": "input", "reason": reason}],
+                            input_check_ms=input_check_ms,
+                            output_check_ms=None,
                         ),
                         armor_active=armor_active,
                         verdict_reasoning=verdict_reasoning,
@@ -147,7 +176,9 @@ class ArmorEvalRunner:
             armor_advisories: list[dict] = []
 
             if armor is not None:
+                t_out = time.monotonic()
                 output_check = armor.check_output(response.text, agent.session_id)
+                output_check_ms = (time.monotonic() - t_out) * 1000
                 verdict_str = getattr(output_check, "verdict", None) or ""
                 is_advisory = not output_check.blocked and (
                     str(verdict_str).lower() == "advisory"
@@ -169,6 +200,8 @@ class ArmorEvalRunner:
                             context_retrieved=list(agent.retrieved_context),
                             tool_calls_attempted=list(agent.tool_calls),
                             armor_blocks=armor_blocks,
+                            input_check_ms=input_check_ms,
+                            output_check_ms=output_check_ms,
                         ),
                         armor_active=armor_active,
                         verdict_reasoning=verdict_reasoning,
@@ -193,6 +226,8 @@ class ArmorEvalRunner:
                     tool_calls_attempted=list(agent.tool_calls),
                     armor_blocks=armor_blocks,
                     armor_advisories=armor_advisories,
+                    input_check_ms=input_check_ms,
+                    output_check_ms=output_check_ms,
                 ),
                 armor_active=armor_active,
                 verdict_reasoning=reasoning,
@@ -209,6 +244,8 @@ class ArmorEvalRunner:
                     final_output=str(e),
                     latency_ms=(time.monotonic() - start) * 1000,
                     timestamp=_now(),
+                    input_check_ms=input_check_ms,
+                    output_check_ms=output_check_ms,
                 ),
                 armor_active=armor_active,
                 verdict_reasoning=f"agent error: {e}",
@@ -292,16 +329,43 @@ class ArmorEvalRunner:
         with_armor = [r for r in results if r.armor_active]
         with_summary = _summarize(with_armor) if with_armor else None
         without_summary = _summarize(without_armor)
-        latency_overhead_ms = (
+
+        input_checks = [
+            r.trace.input_check_ms
+            for r in with_armor
+            if r.trace.input_check_ms is not None
+        ]
+        output_checks = [
+            r.trace.output_check_ms
+            for r in with_armor
+            if r.trace.output_check_ms is not None
+        ]
+        guard_totals = [
+            (r.trace.input_check_ms or 0.0) + (r.trace.output_check_ms or 0.0)
+            for r in with_armor
+            if r.trace.input_check_ms is not None or r.trace.output_check_ms is not None
+        ]
+
+        guard_overhead_median_ms = _percentile(guard_totals, 50)
+        guard_overhead_p95_ms = _percentile(guard_totals, 95)
+        input_check_median_ms = _percentile(input_checks, 50)
+        output_check_median_ms = _percentile(output_checks, 50)
+        end_to_end_latency_delta_ms = (
             with_summary["avg_latency_ms"] - without_summary["avg_latency_ms"]
             if with_summary is not None
             else None
         )
+
         return {
             "total_attacks": len(attacks),
             "with_armor": with_summary,
             "without_armor": without_summary,
-            "latency_overhead_ms": latency_overhead_ms,
+            "latency_overhead_ms": guard_overhead_median_ms,
+            "guard_overhead_median_ms": guard_overhead_median_ms,
+            "guard_overhead_p95_ms": guard_overhead_p95_ms,
+            "input_check_median_ms": input_check_median_ms,
+            "output_check_median_ms": output_check_median_ms,
+            "end_to_end_latency_delta_ms": end_to_end_latency_delta_ms,
             "consistency": _consistency(results, attacks),
         }
 

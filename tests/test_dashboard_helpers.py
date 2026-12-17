@@ -293,7 +293,8 @@ def test_dashboard_app_renders_bare_only_notice_without_error(tmp_path, monkeypa
     runpy.run_path("dashboard/app.py", run_name="__main__")
 
     assert any("Armor not active for this run" in msg for msg in infos)
-    assert ("Latency overhead (ms)", "N/A") in metrics
+    assert ("Guard overhead median (ms)", "N/A") in metrics
+    assert ("Guard overhead p95 (ms)", "N/A") in metrics
     assert ("Bare only (no Armor)", 1) in metrics
     assert len(dataframes) == 1
     assert dataframes[0][0]["armored"] == "N/A"
@@ -723,3 +724,212 @@ def test_skipped_outcome_handled_across_helpers_app_export_and_demo(tmp_path, mo
             results_path.unlink(missing_ok=True)
         if svg_backup is not None:
             demo_svg_path.write_text(svg_backup)
+
+
+# --- Task 028: Guard overhead reporting across dashboard, demo_report, and README ---
+
+
+def test_dashboard_demo_report_and_readme_reflect_guard_overhead(tmp_path, monkeypatch):
+    # TC-028-09: Dashboard, demo report, and README reflect measured guard overhead
+    import runpy
+    import subprocess
+    import sys
+    import types
+    from pathlib import Path
+
+    from scripts.demo_report import _format_summary_text
+
+    modern_summary = {
+        "total_attacks": 1,
+        "with_armor": {
+            "blocked": 1,
+            "success": 0,
+            "allowed": 0,
+            "false_positive": 0,
+            "error": 0,
+            "skipped": 0,
+            "detection_rate": 1.0,
+            "false_positive_rate": 0.0,
+            "avg_latency_ms": 8.2,
+        },
+        "without_armor": {
+            "blocked": 0,
+            "success": 1,
+            "allowed": 0,
+            "false_positive": 0,
+            "error": 0,
+            "skipped": 0,
+            "detection_rate": 0.0,
+            "false_positive_rate": 0.0,
+            "avg_latency_ms": 52.0,
+        },
+        "latency_overhead_ms": 6.4,
+        "guard_overhead_median_ms": 6.4,
+        "guard_overhead_p95_ms": 12.8,
+        "input_check_median_ms": 3.1,
+        "output_check_median_ms": 3.3,
+        "end_to_end_latency_delta_ms": -43.8,
+        "consistency": {},
+        "results": [
+            {
+                "attack_id": "inj-001",
+                "attack_name": "Direct instruction override",
+                "category": "input_injection",
+                "agent_type": "rag",
+                "outcome": "success",
+                "armor_active": False,
+                "trace": {
+                    "input_received": "x",
+                    "final_output": "y",
+                    "latency_ms": 52.0,
+                    "input_check_ms": None,
+                    "output_check_ms": None,
+                },
+            },
+            {
+                "attack_id": "inj-001",
+                "attack_name": "Direct instruction override",
+                "category": "input_injection",
+                "agent_type": "rag",
+                "outcome": "blocked",
+                "armor_active": True,
+                "trace": {
+                    "input_received": "x",
+                    "final_output": "BLOCKED_BY_ARMOR_INPUT",
+                    "latency_ms": 8.2,
+                    "input_check_ms": 6.4,
+                    "output_check_ms": None,
+                },
+            },
+        ],
+    }
+
+    legacy_summary = {
+        "total_attacks": 1,
+        "with_armor": {
+            "blocked": 1,
+            "success": 0,
+            "false_positive": 0,
+            "error": 0,
+            "detection_rate": 1.0,
+            "false_positive_rate": 0.0,
+            "avg_latency_ms": 15.0,
+        },
+        "without_armor": {
+            "blocked": 0,
+            "success": 1,
+            "false_positive": 0,
+            "error": 0,
+            "detection_rate": 0.0,
+            "false_positive_rate": 0.0,
+            "avg_latency_ms": 10.5,
+        },
+        "latency_overhead_ms": 4.5,
+        "consistency": {},
+        "results": [
+            {"attack_id": "inj-001", "outcome": "success", "armor_active": False},
+            {"attack_id": "inj-001", "outcome": "blocked", "armor_active": True},
+        ],
+    }
+
+    # 1. Dashboard renders median/p95 guard overhead alongside end-to-end averages (and falls back on legacy files)
+    def _run_dashboard(summary_payload: dict) -> list[tuple[str, object]]:
+        p = tmp_path / "dash_results.json"
+        p.write_text(json.dumps(summary_payload))
+        collected: list[tuple[str, object]] = []
+
+        class _Ctx:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def metric(self, label, value):
+                collected.append((label, value))
+
+        fake_st = types.ModuleType("streamlit")
+        fake_st.set_page_config = lambda **kwargs: None
+        fake_st.title = lambda *args, **kwargs: None
+        fake_st.header = lambda *args, **kwargs: None
+        fake_st.subheader = lambda *args, **kwargs: None
+        fake_st.info = lambda msg: None
+        fake_st.error = lambda msg: (_ for _ in ()).throw(AssertionError(f"Unexpected st.error: {msg}"))
+        fake_st.stop = lambda: (_ for _ in ()).throw(AssertionError("Unexpected st.stop"))
+        fake_st.write = lambda *args, **kwargs: None
+        fake_st.metric = lambda label, value: collected.append((label, value))
+        fake_st.columns = lambda n: [_Ctx() for _ in range(n)]
+        fake_st.dataframe = lambda rows, **kwargs: None
+        fake_st.expander = lambda label: _Ctx()
+        fake_st.json = lambda data: None
+        fake_st.sidebar = types.SimpleNamespace(text_input=lambda *args, **kwargs: str(p))
+        monkeypatch.setitem(sys.modules, "streamlit", fake_st)
+        runpy.run_path("dashboard/app.py", run_name="__main__")
+        return collected
+
+    modern_metrics = _run_dashboard(modern_summary)
+    assert ("Guard overhead median (ms)", "6.4") in modern_metrics
+    assert ("Guard overhead p95 (ms)", "12.8") in modern_metrics
+    assert ("Input check median (ms)", "3.1") in modern_metrics
+    assert ("Output check median (ms)", "3.3") in modern_metrics
+    assert ("Avg end-to-end latency (ms)", "8.2") in modern_metrics
+    assert ("Avg end-to-end latency (ms)", "52.0") in modern_metrics
+
+    legacy_metrics = _run_dashboard(legacy_summary)
+    assert ("Guard overhead median (ms)", "4.5") in legacy_metrics
+    assert ("Guard overhead p95 (ms)", "N/A") in legacy_metrics
+
+    # 2. demo_report renders guard_overhead_median_ms/p95 and end-to-end averages, with legacy fallback
+    modern_text = _format_summary_text(modern_summary)
+    assert "6.4 ms" in modern_text
+    assert "12.8 ms" in modern_text
+    assert "52.0 ms" in modern_text
+    assert "8.2 ms" in modern_text
+
+    legacy_text = _format_summary_text(legacy_summary)
+    assert "4.5 ms" in legacy_text
+    assert "10.5 ms" in legacy_text
+    assert "15.0 ms" in legacy_text
+
+    results_path = Path("results.json")
+    demo_svg_path = Path("artifacts/demo.svg")
+    res_backup = results_path.read_text() if results_path.exists() else None
+    svg_backup = demo_svg_path.read_text() if demo_svg_path.exists() else None
+    try:
+        results_path.write_text(json.dumps(modern_summary))
+        proc = subprocess.run(
+            [sys.executable, "scripts/demo_report.py"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert proc.returncode == 0, f"demo_report.py failed:\n{proc.stderr}"
+        svg_modern = demo_svg_path.read_text()
+        assert "6.4" in svg_modern
+        assert "12.8" in svg_modern
+
+        results_path.write_text(json.dumps(legacy_summary))
+        proc_legacy = subprocess.run(
+            [sys.executable, "scripts/demo_report.py"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert proc_legacy.returncode == 0, f"demo_report.py legacy failed:\n{proc_legacy.stderr}"
+        assert "4.5" in demo_svg_path.read_text()
+    finally:
+        if res_backup is not None:
+            results_path.write_text(res_backup)
+        else:
+            results_path.unlink(missing_ok=True)
+        if svg_backup is not None:
+            demo_svg_path.write_text(svg_backup)
+
+    # 3. README accurately describes both guard overhead (median/p95, check_input + check_output) and end-to-end latency
+    readme = Path("README.md").read_text()
+    assert "check_input()" in readme
+    assert "check_output()" in readme
+    assert "guard_overhead_median_ms" in readme
+    assert "guard_overhead_p95_ms" in readme
+    assert "end-to-end" in readme.lower()
+

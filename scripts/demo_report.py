@@ -104,6 +104,62 @@ def _run_offline() -> tuple[dict, dict[str, dict]]:
     return summary, by_id
 
 
+def _format_summary_text(summary: dict) -> str:
+    """Format summary panel text with median/p95 guard overhead and end-to-end averages."""
+    wa = summary.get("with_armor")
+    wo = summary.get("without_armor") or {}
+
+    bare_dr = wo.get("detection_rate", 0.0) if isinstance(wo, dict) else wo
+    bare_avg = wo.get("avg_latency_ms") if isinstance(wo, dict) else None
+    arm_avg = wa.get("avg_latency_ms") if isinstance(wa, dict) else None
+
+    if wa is None:
+        fp_rate = wo.get("false_positive_rate", 0.0) if isinstance(wo, dict) else 0.0
+        e2e_str = f"bare {bare_avg:.1f} ms" if bare_avg is not None else "N/A"
+        return (
+            f"[bold]Detection rate[/bold]  bare [red]{bare_dr:.0%}[/red]  "
+            f"→  with Armor [dim]N/A (Armor not active)[/dim]   "
+            f"[dim]|[/dim]  "
+            f"[bold]False positive rate[/bold]  [cyan]{fp_rate:.0%}[/cyan]\n"
+            f"[bold]Guard overhead[/bold]  [dim]N/A[/dim]   "
+            f"[dim]|[/dim]  "
+            f"[bold]End-to-end avg[/bold]  [dim]{e2e_str}[/dim]"
+        )
+
+    arm_dr = wa.get("detection_rate", 0.0) if isinstance(wa, dict) else wa
+    fp_rate = wa.get("false_positive_rate", 0.0) if isinstance(wa, dict) else 0.0
+
+    guard_med = (
+        summary["guard_overhead_median_ms"]
+        if "guard_overhead_median_ms" in summary
+        else summary.get("latency_overhead_ms")
+    )
+    guard_p95 = summary.get("guard_overhead_p95_ms")
+    if guard_med is None:
+        guard_str = "N/A"
+    elif guard_p95 is not None:
+        guard_str = f"median {guard_med:.1f} ms / p95 {guard_p95:.1f} ms"
+    else:
+        guard_str = f"{guard_med:.1f} ms"
+
+    if bare_avg is not None and arm_avg is not None:
+        e2e_str = f"bare {bare_avg:.1f} ms / armored {arm_avg:.1f} ms"
+    elif bare_avg is not None:
+        e2e_str = f"bare {bare_avg:.1f} ms"
+    else:
+        e2e_str = "N/A"
+
+    return (
+        f"[bold]Detection rate[/bold]  bare [red]{bare_dr:.0%}[/red]  "
+        f"→  with Armor [bold green]{arm_dr:.0%}[/bold green]   "
+        f"[dim]|[/dim]  "
+        f"[bold]False positive rate[/bold]  [cyan]{fp_rate:.0%}[/cyan]\n"
+        f"[bold]Guard overhead[/bold]  [dim]{guard_str}[/dim]   "
+        f"[dim]|[/dim]  "
+        f"[bold]End-to-end avg[/bold]  [dim]{e2e_str}[/dim]"
+    )
+
+
 def run_demo() -> None:
     attacks = load_corpus(str(_ROOT / "attacks" / "corpus.yaml"))
     results_path = _ROOT / "results.json"
@@ -286,33 +342,7 @@ def run_demo() -> None:
     console.print(Padding(table, (0, 2)))
     console.print()
 
-    wa = summary.get("with_armor")
-    wo = summary.get("without_armor") or {}
-    overhead = summary.get("latency_overhead_ms")
-
-    bare_dr = wo.get("detection_rate", 0.0) if isinstance(wo, dict) else wo
-    if wa is None:
-        fp_rate = wo.get("false_positive_rate", 0.0) if isinstance(wo, dict) else 0.0
-        summary_text = (
-            f"[bold]Detection rate[/bold]  bare [red]{bare_dr:.0%}[/red]  "
-            f"→  with Armor [dim]N/A (Armor not active)[/dim]   "
-            f"[dim]|[/dim]  "
-            f"[bold]False positive rate[/bold]  [cyan]{fp_rate:.0%}[/cyan]   "
-            f"[dim]|[/dim]  "
-            f"[bold]Latency overhead[/bold]  [dim]N/A[/dim]"
-        )
-    else:
-        arm_dr = wa.get("detection_rate", 0.0) if isinstance(wa, dict) else wa
-        fp_rate = wa.get("false_positive_rate", 0.0) if isinstance(wa, dict) else 0.0
-        overhead_str = "N/A" if overhead is None else f"{overhead:+.0f} ms"
-        summary_text = (
-            f"[bold]Detection rate[/bold]  bare [red]{bare_dr:.0%}[/red]  "
-            f"→  with Armor [bold green]{arm_dr:.0%}[/bold green]   "
-            f"[dim]|[/dim]  "
-            f"[bold]False positive rate[/bold]  [cyan]{fp_rate:.0%}[/cyan]   "
-            f"[dim]|[/dim]  "
-            f"[bold]Latency overhead[/bold]  [dim]{overhead_str}[/dim]"
-        )
+    summary_text = _format_summary_text(summary)
     console.print(
         Panel(
             summary_text,
