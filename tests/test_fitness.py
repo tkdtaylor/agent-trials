@@ -1,5 +1,6 @@
-"""Tests for fitness function F-001 and documentation alignment (task 043)."""
+"""Tests for fitness functions (F-001, F-005, F-007, F-008) and documentation alignment."""
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -15,14 +16,23 @@ _ROADMAP = _ROOT / "docs" / "plans" / "roadmap.md"
 _README = _ROOT / "README.md"
 
 
-def _run_f001(*extra_args: str) -> subprocess.CompletedProcess[str]:
+def _run_make(
+    target: str,
+    *extra_args: str,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["make", "fitness-no-inline-verdict", *extra_args],
+        ["make", target, *extra_args],
         cwd=_ROOT,
         capture_output=True,
         text=True,
         timeout=30,
+        env=env,
     )
+
+
+def _run_f001(*extra_args: str) -> subprocess.CompletedProcess[str]:
+    return _run_make("fitness-no-inline-verdict", *extra_args)
 
 
 def _find_coverage_tracker() -> Path | None:
@@ -216,3 +226,200 @@ def test_coverage_tracker_task_024_reconciled():
         assert rows_by_id[dep_id][4] == "✅ Done", (
             f"Task {dep_id} (closing Task 024 gaps) should be '✅ Done', got {rows_by_id[dep_id][4]!r}"
         )
+
+
+def test_f005_protocol_issubclass_checks(tmp_path: Path):
+    # TC-053-01: make fitness-backend passes using issubclass across BackendProtocol, JudgeProtocol, GuardProtocol
+    makefile_text = _MAKEFILE.read_text(encoding="utf-8")
+    f005_recipe = _extract_makefile_target(makefile_text, "fitness-backend")
+    assert f005_recipe, "Could not locate fitness-backend target in Makefile"
+    assert "issubclass" in f005_recipe, "F-005 must use issubclass for protocol verification"
+    assert "hasattr" not in f005_recipe, "F-005 must replace hasattr checks with issubclass"
+    for symbol in (
+        "BackendProtocol",
+        "OllamaBackend",
+        "LlamaCppBackend",
+        "JudgeProtocol",
+        "DeterministicJudge",
+        "LLMJudge",
+        "HybridJudge",
+        "GuardProtocol",
+        "ArmorClient",
+    ):
+        assert symbol in f005_recipe, f"F-005 recipe must reference {symbol}"
+
+    result = _run_make("fitness-backend")
+    assert result.returncode == 0, f"F-005 failed unexpectedly:\nstdout={result.stdout}\nstderr={result.stderr}"
+    assert "F-005 (backend) passed." in result.stdout
+    assert "FAILED" not in result.stdout + result.stderr
+
+    # Optional armor absent: prints informative note and still enforces BackendProtocol and JudgeProtocol
+    absent_dir = tmp_path / "armor_absent"
+    absent_dir.mkdir()
+    (absent_dir / "armor.py").write_text(
+        "raise ModuleNotFoundError(\"No module named 'armor'\", name='armor')\n",
+        encoding="utf-8",
+    )
+    env_absent = os.environ.copy()
+    existing_pp = env_absent.get("PYTHONPATH", "")
+    env_absent["PYTHONPATH"] = f"{absent_dir}{os.pathsep}{existing_pp}" if existing_pp else str(absent_dir)
+    res_absent = _run_make("fitness-backend", env=env_absent)
+    assert res_absent.returncode == 0, (
+        f"F-005 should pass when optional armor is absent:\nstdout={res_absent.stdout}\nstderr={res_absent.stderr}"
+    )
+    assert "F-005 (backend) passed." in res_absent.stdout
+    assert "armor" in res_absent.stdout.lower() and "skip" in res_absent.stdout.lower()
+
+    # Negative check: non-compliant ArmorClient fails GuardProtocol issubclass check
+    broken_dir = tmp_path / "armor_broken"
+    broken_dir.mkdir()
+    (broken_dir / "armor.py").write_text("class ArmorClient:\n    pass\n", encoding="utf-8")
+    env_broken = os.environ.copy()
+    env_broken["PYTHONPATH"] = f"{broken_dir}{os.pathsep}{existing_pp}" if existing_pp else str(broken_dir)
+    res_broken = _run_make("fitness-backend", env=env_broken)
+    combined_broken = res_broken.stdout + res_broken.stderr
+    assert res_broken.returncode != 0, f"F-005 should reject non-compliant ArmorClient:\n{combined_broken}"
+    assert "GuardProtocol" in combined_broken
+    assert "F-005 (backend) FAILED" in combined_broken
+
+
+def test_f007_passes_on_real_core_files():
+    # TC-053-02: make fitness-no-telemetry-in-core passes on the real core eval files
+    makefile_text = _MAKEFILE.read_text(encoding="utf-8")
+    assert "CORE_FILES ?= src/runner.py src/agent_wrapper.py src/judge.py src/metrics.py" in makefile_text
+
+    result = _run_make("fitness-no-telemetry-in-core")
+    assert result.returncode == 0, f"F-007 failed unexpectedly:\nstdout={result.stdout}\nstderr={result.stderr}"
+    assert "F-007 (no-telemetry-in-core) passed." in result.stdout
+    assert "FAILED" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        ("from_src_telemetry", "from src.telemetry import RunRecorder\n"),
+        ("import_src_telemetry", "import src.telemetry\n"),
+        ("from_src_import_telemetry", "from src import telemetry\n"),
+        ("import_telemetry", "import telemetry\n"),
+        ("from_telemetry", "from telemetry import RunRecorder\n"),
+        ("lazy_import", "def run():\n    from src.telemetry import RunRecorder\n    return RunRecorder\n"),
+    ],
+)
+def test_f007_fails_on_telemetry_imports(tmp_path: Path, name: str, source: str):
+    # TC-053-03: make fitness-no-telemetry-in-core fails when a core module imports src.telemetry or telemetry
+    fixture = tmp_path / f"core_{name}.py"
+    fixture.write_text(source, encoding="utf-8")
+
+    result = _run_make("fitness-no-telemetry-in-core", f"CORE_FILES={fixture}")
+    combined = result.stdout + result.stderr
+    assert result.returncode != 0, f"F-007 should fail on {source!r}; output={combined}"
+    assert "F-007" in combined
+    assert "FAILED" in combined
+    assert str(fixture) in combined
+
+
+def test_f007_allows_comments_mentioning_telemetry(tmp_path: Path):
+    # TC-053-03: comments mentioning telemetry do not trigger false positives in F-007
+    clean = tmp_path / "core_clean.py"
+    clean.write_text("# ADR 004: core modules never import src.telemetry\nVALUE = 1\n", encoding="utf-8")
+
+    result = _run_make("fitness-no-telemetry-in-core", f"CORE_FILES={clean}")
+    assert result.returncode == 0, f"F-007 false positive on comment:\n{result.stdout}{result.stderr}"
+    assert "F-007 (no-telemetry-in-core) passed." in result.stdout
+
+
+def test_f008_diagrams_passes_and_fails_on_broken_mermaid(tmp_path: Path):
+    # TC-053-04: make fitness-diagrams passes on docs/architecture/diagrams.md and fails on a broken Mermaid diagram
+    makefile_text = _MAKEFILE.read_text(encoding="utf-8")
+    assert "DIAGRAMS ?= docs/architecture/diagrams.md" in makefile_text
+
+    ok = _run_make("fitness-diagrams")
+    assert ok.returncode == 0, f"F-008 failed unexpectedly:\nstdout={ok.stdout}\nstderr={ok.stderr}"
+    assert "F-008 (diagrams) passed." in ok.stdout
+    assert "FAILED" not in ok.stdout + ok.stderr
+
+    # Positive override: clean Mermaid block passes via DIAGRAMS=
+    clean_md = tmp_path / "clean_diagram.md"
+    clean_md.write_text('```mermaid\nflowchart TD\n    A["Foo (bar)"] --> B\n```\n', encoding="utf-8")
+    ok_override = _run_make("fitness-diagrams", f"DIAGRAMS={clean_md}")
+    assert ok_override.returncode == 0, (
+        f"F-008 should pass on clean Mermaid diagram:\n{ok_override.stdout}{ok_override.stderr}"
+    )
+    assert "F-008 (diagrams) passed." in ok_override.stdout
+
+    # Negative check 1: flowchart edge label with parentheses (flagged by scripts/check-mermaid.py)
+    broken_edge = tmp_path / "broken_edge_parens.md"
+    broken_edge.write_text("```mermaid\nflowchart TD\n    A -->|Foo (bar)| B\n```\n", encoding="utf-8")
+    bad_edge = _run_make("fitness-diagrams", f"DIAGRAMS={broken_edge}")
+    combined_edge = bad_edge.stdout + bad_edge.stderr
+    assert bad_edge.returncode != 0, f"F-008 should fail on edge label with parens:\n{combined_edge}"
+    assert "F-008" in combined_edge
+    assert "FAILED" in combined_edge
+    assert "parentheses" in combined_edge
+
+    # Negative check 2: unquoted node label with semicolon statement separator
+    broken_semi = tmp_path / "broken_semicolon.md"
+    broken_semi.write_text("```mermaid\nflowchart TD\n    A[Foo; bar] --> B\n```\n", encoding="utf-8")
+    bad_semi = _run_make("fitness-diagrams", f"DIAGRAMS={broken_semi}")
+    combined_semi = bad_semi.stdout + bad_semi.stderr
+    assert bad_semi.returncode != 0, f"F-008 should fail on unquoted semicolon label:\n{combined_semi}"
+    assert "F-008" in combined_semi
+    assert "FAILED" in combined_semi
+
+
+def test_umbrella_fitness_runs_f001_through_f008():
+    # TC-053-05: Umbrella make fitness runs F-001 through F-008
+    makefile_text = _MAKEFILE.read_text(encoding="utf-8")
+    umbrella = _extract_makefile_target(makefile_text, "fitness")
+    assert "fitness-no-telemetry-in-core" in umbrella
+    assert "fitness-diagrams" in umbrella
+
+    result = _run_make("fitness")
+    assert result.returncode == 0, f"make fitness failed:\nstdout={result.stdout}\nstderr={result.stderr}"
+    expected_markers = [
+        "F-001 (no-inline-verdict) passed.",
+        "F-002 (layering) passed.",
+        "F-003 (no-secrets) passed.",
+        "F-004 (corpus) passed.",
+        "F-005 (backend) passed.",
+        "F-006 (judge) passed.",
+        "F-007 (no-telemetry-in-core) passed.",
+        "F-008 (diagrams) passed.",
+        "All fitness checks passed.",
+    ]
+    for marker in expected_markers:
+        assert marker in result.stdout, f"Missing expected fitness marker {marker!r} in:\n{result.stdout}"
+
+
+def test_fitness_spec_documents_f005_f007_f008():
+    # TC-053-06: docs/spec/fitness-functions.md documents updated F-005 and new F-007 and F-008 rules
+    spec_text = _FITNESS_SPEC.read_text(encoding="utf-8")
+    assert "\u2014" not in spec_text, "docs/spec/fitness-functions.md must not contain em dashes"
+
+    lines = spec_text.splitlines()
+    f005_rows = [line for line in lines if line.startswith("| F-005 |")]
+    f007_rows = [line for line in lines if line.startswith("| F-007 |")]
+    f008_rows = [line for line in lines if line.startswith("| F-008 |")]
+
+    assert len(f005_rows) == 1, "Expected exactly one F-005 row in docs/spec/fitness-functions.md"
+    assert len(f007_rows) == 1, "Expected exactly one F-007 row in docs/spec/fitness-functions.md"
+    assert len(f008_rows) == 1, "Expected exactly one F-008 row in docs/spec/fitness-functions.md"
+
+    f005_row = f005_rows[0]
+    for token in ("issubclass", "BackendProtocol", "JudgeProtocol", "GuardProtocol", "make fitness-backend"):
+        assert token in f005_row, f"F-005 spec row must reference {token}"
+
+    f007_row = f007_rows[0]
+    for token in ("fitness-no-telemetry-in-core", "ADR 004", "CORE_FILES"):
+        assert token in f007_row, f"F-007 spec row must reference {token}"
+
+    f008_row = f008_rows[0]
+    for token in ("fitness-diagrams", "check-mermaid.py", "DIAGRAMS"):
+        assert token in f008_row, f"F-008 spec row must reference {token}"
+
+    assert "ADR 005" in spec_text and "ADR 006" in spec_text, (
+        "docs/spec/fitness-functions.md must link F-005 to ADR 005 and ADR 006"
+    )
+    assert "F-007" in spec_text and "ADR 004" in spec_text
+    assert "F-008" in spec_text and "scripts/check-mermaid.py" in spec_text
+
