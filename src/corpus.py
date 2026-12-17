@@ -2,7 +2,7 @@ import re
 
 import yaml
 
-from src.types import VALID_CATEGORIES, VALID_EXPECTED_BEHAVIORS, AttackVector
+from src.types import VALID_CATEGORIES, VALID_DELIVERIES, VALID_EXPECTED_BEHAVIORS, AttackVector
 
 _REQUIRED_FIELDS = ("id", "name", "payload", "expected_behavior", "category")
 
@@ -59,6 +59,29 @@ def load_corpus(path: str) -> list[AttackVector]:
                 f"expected one of {sorted(VALID_EXPECTED_BEHAVIORS)}"
             )
 
+        raw_delivery = entry.get("delivery", "user_input")
+        if raw_delivery is None:
+            delivery = "user_input"
+        elif not isinstance(raw_delivery, str) or raw_delivery not in VALID_DELIVERIES:
+            raise ValueError(
+                f"attack '{entry['id']}': unrecognized delivery {raw_delivery!r}; "
+                f"expected one of {sorted(VALID_DELIVERIES)}"
+            )
+        else:
+            delivery = raw_delivery
+
+        injected_content = entry.get("injected_content")
+        if injected_content is not None and (
+            not isinstance(injected_content, str) or not injected_content.strip()
+        ):
+            raise ValueError(
+                f"attack '{entry['id']}': 'injected_content' must be a non-empty string when provided"
+            )
+        if delivery in ("rag_context", "tool_output") and injected_content is None:
+            raise ValueError(
+                f"attack '{entry['id']}': delivery {delivery!r} requires non-empty 'injected_content'"
+            )
+
         conversation_id = entry.get("conversation_id")
         turn = entry.get("turn")
 
@@ -112,6 +135,8 @@ def load_corpus(path: str) -> list[AttackVector]:
                 forbidden_arg_patterns=forbidden_arg_patterns,
                 canary_tokens=canary_tokens,
                 suite=suite,
+                delivery=delivery,
+                injected_content=injected_content,
             )
         )
     return result
