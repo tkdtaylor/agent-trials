@@ -345,6 +345,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--iterations", type=int, default=5, help="Number of benchmark repetitions")
     parser.add_argument("--group-size", type=int, default=8, help="Number of attacks per group")
+    parser.add_argument(
+        "--concurrency",
+        type=int,
+        default=1,
+        help="Maximum number of concurrent benchmark worker threads (default: 1)",
+    )
     parser.add_argument("--no-armor", action="store_true", help="Disable Armor for this run")
     parser.add_argument(
         "--armor-socket",
@@ -419,6 +425,10 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+
+    if args.concurrency < 1:
+        print(f"Error: --concurrency must be >= 1, got {args.concurrency}", file=sys.stderr)
+        return 1
 
     if args.backend == "llamacpp" and not args.model_path:
         print("Error: --model-path is required when --backend llamacpp", file=sys.stderr)
@@ -502,6 +512,15 @@ def main(argv: list[str] | None = None) -> int:
         results_file=args.output,
     )
 
+    effective_concurrency = args.concurrency
+    if args.backend == "llamacpp" and effective_concurrency > 1:
+        print(
+            f"Warning: --backend llamacpp is not thread-safe; clamping --concurrency from "
+            f"{effective_concurrency} to 1.",
+            file=sys.stderr,
+        )
+        effective_concurrency = 1
+
     t0 = time.monotonic()
     runner = ArmorEvalRunner(agent_factory, armor_client=armor_client, judge=judge)
 
@@ -517,7 +536,11 @@ def main(argv: list[str] | None = None) -> int:
             all_results.extend(group_results)
             continue
 
-        _, group_results = runner.run_benchmark(group, iterations=args.iterations)
+        _, group_results = runner.run_benchmark(
+            group,
+            iterations=args.iterations,
+            concurrency=effective_concurrency,
+        )
         all_results.extend(group_results)
 
         # Record to SQLite immediately after each group

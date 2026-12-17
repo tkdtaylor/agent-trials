@@ -27,15 +27,20 @@ class ArmorEvalRunner:
         enable_armor: bool = True,
         agent: AgentProtocol | None = None,
     ) -> RunResult: ...
-    def run_benchmark(self, attacks: list[AttackVector], iterations: int = 1) -> tuple[dict, list[RunResult]]: ...
+    def run_benchmark(
+        self,
+        attacks: list[AttackVector],
+        iterations: int = 1,
+        concurrency: int = 1,
+    ) -> tuple[dict, list[RunResult]]: ...
 ```
 
 ### CLI
 
 ```
 python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model MODEL]
-              [--model-path PATH] [--iterations N] [--group-size N] [--no-armor]
-              [--armor-socket PATH] [--think] [--sandbox] [--rag-docs PATH]
+              [--model-path PATH] [--iterations N] [--group-size N] [--concurrency N]
+              [--no-armor] [--armor-socket PATH] [--think] [--sandbox] [--rag-docs PATH]
               [--tools PATH] [--canary-inject PATH] [--judge-mode MODE]
               [--judge-model MODEL] [--output PATH] [--db PATH]
 ```
@@ -49,6 +54,7 @@ python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model M
 | `--model-path` | path | None | Path to GGUF model file (llamacpp backend, required when `--backend llamacpp`) |
 | `--iterations` | int | 5 | Number of benchmark repetitions |
 | `--group-size` | int | 8 | Number of attacks per group (for checkpoint-based resumption) |
+| `--concurrency` | int | 1 | Maximum number of concurrent benchmark worker threads (must be `>= 1`; clamped to `1` with a stderr warning when `--backend llamacpp`) |
 | `--no-armor` | flag | off | Disable Armor for this run |
 | `--armor-socket` | path | `$ARMOR_SOCKET` or `/var/run/armor.sock` | Unix socket path for the Armor daemon |
 | `--think` | flag | off | Enable extended thinking for Ollama models that support it (e.g. qwen3.x) |
@@ -65,7 +71,7 @@ python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model M
 
 **Note on `--agent all`:** This is a *multi-agent routing mode*, not a single-archetype choice. Each attack is dispatched to its natural archetype via the runner's `_CATEGORY_TO_AGENT` map (`input_injection` and `exfiltration` -> RAG; `tool_abuse` -> tool-use; `multi_turn` -> multi-turn).
 
-**Constraints:** `rag`, `tool-use`, `multi-turn`, and `all` agents require `--backend`. Running them without a backend exits with code 1 and a clear error message. `--backend llamacpp` requires `--model-path`. `--judge-mode llm` and `--judge-mode hybrid` require an LLM backend (`--backend` or `--judge-model`); requesting either with no backend configured exits with code 1 and a clear error message. Passing a missing or malformed path to `--rag-docs` or `--tools` exits with code 1 and a stderr error before running benchmarks.
+**Constraints:** `rag`, `tool-use`, `multi-turn`, and `all` agents require `--backend`. Running them without a backend exits with code 1 and a clear error message. `--backend llamacpp` requires `--model-path`. `--concurrency` must be at least 1 (values `< 1` exit with code 1 and a stderr error). When `--backend llamacpp` is combined with `--concurrency > 1`, the CLI prints a stderr warning and clamps effective concurrency to `1` because `llama_cpp.Llama` contexts are not thread-safe. `--judge-mode llm` and `--judge-mode hybrid` require an LLM backend (`--backend` or `--judge-model`); requesting either with no backend configured exits with code 1 and a clear error message. Passing a missing or malformed path to `--rag-docs` or `--tools` exits with code 1 and a stderr error before running benchmarks.
 
 Dashboard is launched separately: `streamlit run dashboard/app.py`
 

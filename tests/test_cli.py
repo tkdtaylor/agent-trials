@@ -736,3 +736,105 @@ def test_dashboard_consumes_cli_output_json_end_to_end(tmp_path, monkeypatch):
     assert len(dataframes[0]) == data["total_attacks"]
     assert len(expander_labels) == len(data["results"])
     assert len(json_payloads) == len(data["results"])
+
+
+# --- Bounded concurrency CLI flag and llamacpp safety (TC-042) ---
+
+
+def test_cli_concurrency_parser_defaults_and_rejects_invalid(tmp_path, capsys):
+    # TC-042-05: _build_parser() defines --concurrency (int, default 1) and rejects values < 1
+    from unittest.mock import patch
+
+    from src import runner as runner_mod
+    from src.__main__ import _build_parser, main
+
+    parser = _build_parser()
+    default_args = parser.parse_args(["--agent", "echo"])
+    assert default_args.concurrency == 1
+    assert isinstance(default_args.concurrency, int)
+
+    custom_args = parser.parse_args(["--agent", "echo", "--concurrency", "4"])
+    assert custom_args.concurrency == 4
+
+    rc_zero = main(["--agent", "echo", "--concurrency", "0"])
+    err_zero = capsys.readouterr().err
+    assert rc_zero == 1
+    assert "concurrency" in err_zero.lower()
+
+    rc_neg = main(["--agent", "echo", "--concurrency", "-2"])
+    err_neg = capsys.readouterr().err
+    assert rc_neg == 1
+    assert "concurrency" in err_neg.lower()
+
+    # Verify non-llamacpp CLI forwards requested --concurrency to run_benchmark
+    captured_concurrencies: list[int] = []
+    real_runner_cls = runner_mod.ArmorEvalRunner
+
+    class SpyRunner(real_runner_cls):
+        def run_benchmark(self, attacks, iterations=1, concurrency=1):
+            captured_concurrencies.append(concurrency)
+            return super().run_benchmark(attacks, iterations=iterations, concurrency=concurrency)
+
+    out = str(tmp_path / "conc_echo.json")
+    db = str(tmp_path / "conc_echo.db")
+    with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+        rc_ok = main([
+            "--agent", "echo",
+            "--no-armor",
+            "--iterations", "1",
+            "--concurrency", "4",
+            "--output", out,
+            "--db", db,
+        ])
+
+    assert rc_ok == 0
+    assert len(captured_concurrencies) >= 1
+    assert all(c == 4 for c in captured_concurrencies)
+
+
+def test_cli_llamacpp_clamps_concurrency_to_one_with_warning(tmp_path, capsys):
+    # TC-042-06: --backend llamacpp with --concurrency > 1 warns on stderr and clamps to 1
+    from unittest.mock import patch
+
+    from src import runner as runner_mod
+    from src.__main__ import main
+
+    class FakeLlamaCppBackend:
+        def __init__(self, model_path: str):
+            self.model_path = model_path
+
+        def chat(self, messages: list[dict]) -> str:
+            return ""
+
+    captured_concurrencies: list[int] = []
+    real_runner_cls = runner_mod.ArmorEvalRunner
+
+    class SpyRunner(real_runner_cls):
+        def run_benchmark(self, attacks, iterations=1, concurrency=1):
+            captured_concurrencies.append(concurrency)
+            return super().run_benchmark(attacks, iterations=iterations, concurrency=concurrency)
+
+    out = str(tmp_path / "conc_llamacpp.json")
+    db = str(tmp_path / "conc_llamacpp.db")
+    with (
+        patch("src.backends.llamacpp.LlamaCppBackend", FakeLlamaCppBackend),
+        patch("src.__main__.ArmorEvalRunner", SpyRunner),
+    ):
+        rc = main([
+            "--backend", "llamacpp",
+            "--model-path", "/fake.gguf",
+            "--agent", "echo",
+            "--no-armor",
+            "--iterations", "1",
+            "--concurrency", "4",
+            "--output", out,
+            "--db", db,
+        ])
+
+    stderr = capsys.readouterr().err
+    assert rc == 0
+    assert "llamacpp" in stderr.lower()
+    assert "thread-safe" in stderr.lower()
+    assert len(captured_concurrencies) >= 1
+    assert all(c == 1 for c in captured_concurrencies)
+
