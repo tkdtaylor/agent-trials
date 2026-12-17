@@ -271,11 +271,11 @@ Contains every key of the Benchmark summary dict above, plus:
 }
 ```
 
-CLI stdout prints only the Benchmark summary dict (without `"results"`) for terminal readability; the `--output` file contains both the summary fields and the full serialized `"results"` list.
+CLI stdout prints only the Benchmark summary dict (without `"results"`) for terminal readability; the `--output` file creates missing parent directories, writes atomically via `.tmp` + `replace()`, and contains both the summary fields and the full serialized `"results"` list.
 
 ### Format: Group checkpoint JSON file (`{output.stem}_group_{NNN}.json`)
 
-**Producer:** `src/checkpoints.py:write_checkpoint()` invoked by `src/__main__.py:main()` after each freshly executed group
+**Producer:** `src/checkpoints.py:write_checkpoint()` invoked by `src/__main__.py:main()` after each freshly executed group (creates missing parent directories and writes atomically via `.tmp` + `replace()`)
 **Consumer:** `src/checkpoints.py:load_checkpoint()` invoked by `src/__main__.py:main()` when `--resume` is active
 
 ```
@@ -286,7 +286,7 @@ CLI stdout prints only the Benchmark summary dict (without `"results"`) for term
 }
 ```
 
-- **Config digest inputs:** `compute_config_digest()` hashes canonical JSON (`sort_keys=True`) over `(corpus_hash, backend, model, model_path, agent, iterations, group_size, defense_enabled, canary_hash)` plus any non-default `judge_mode`, `judge_model`, `rag_docs_hash`, `tools_hash`, `think`, or `sandbox` overrides, returning the first 16 lowercase hex characters of SHA-256.
+- **Config digest inputs:** `compute_config_digest()` hashes canonical JSON (`sort_keys=True`) over `(corpus_hash, backend, model, model_path, agent, iterations, group_size, defense_enabled, canary_hash)` plus any non-default `judge_mode`, `judge_model`, `rag_docs_hash`, `tools_hash`, `think`, or `sandbox` overrides, returning the first 16 lowercase hex characters of SHA-256. In CLI runs, `rag_docs_hash` is populated whenever `--rag-docs` is supplied or `--agent` is `rag`/`all` (including the shipped default fixture), and `tools_hash` is populated whenever `--tools` is supplied or `--agent` is `tool-use`/`all` (including the shipped default fixture).
 - **Validation and legacy compatibility:** `load_checkpoint(path, expected_digest=...)` accepts legacy bare-list JSON checkpoint files only when `expected_digest is None`. When `expected_digest` is provided (always set during CLI `--resume`), any missing digest, legacy bare-list file, or differing `config_digest` raises `CheckpointMismatchError(ValueError)` and causes the CLI to exit with code 1.
 - **Telemetry replay:** When a group is loaded from a validated checkpoint under `--resume`, `src/__main__.py` inserts all restored `RunResult` entries for that group into SQLite `run_attacks` in one batched `RunRecorder.record_attacks()` transaction under the active `run_id` so `runs.db` contains the full set of attack rows across both resumed and freshly executed groups.
 

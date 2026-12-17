@@ -533,9 +533,9 @@ def test_cli_exposes_judge_mode_and_judge_model_and_rejects_llm_without_backend(
     real_runner_cls = runner_mod.ArmorEvalRunner
 
     class SpyRunner(real_runner_cls):
-        def __init__(self, agent_factories, armor_client=None, judge=None):
+        def __init__(self, agent_factories, armor_client=None, judge=None, *, guard=None):
             captured_judges.append(judge)
-            super().__init__(agent_factories, armor_client=armor_client, judge=judge)
+            super().__init__(agent_factories, armor_client=armor_client, judge=judge, guard=guard)
 
     with (
         patch("src.backends.ollama.OllamaBackend", FakeOllamaJudgeBackend),
@@ -1423,4 +1423,428 @@ def test_cli_uses_batched_record_attacks_once_per_group(tmp_path):
     assert count == len(attacks)
 
 
+# --- CLI validation hardening, atomic output, fixture digest, and canary wiring (Task 045) ---
 
+
+def test_cli_rejects_nonpositive_iterations_and_group_size(capsys):
+    # TC-045-01: --iterations < 1 and --group-size < 1 exit with code 1 and clear stderr error
+    from src.__main__ import main
+
+    for bad_val in ("0", "-1"):
+        rc_iter = main(["--agent", "echo", "--iterations", bad_val, "--no-armor"])
+        err_iter = capsys.readouterr().err
+        assert rc_iter == 1
+        assert "--iterations" in err_iter
+
+        rc_group = main(["--agent", "echo", "--group-size", bad_val, "--no-armor"])
+        err_group = capsys.readouterr().err
+        assert rc_group == 1
+        assert "--group-size" in err_group
+
+
+def test_cli_exits_one_on_malformed_or_schema_invalid_corpus(tmp_path, capsys):
+    # TC-045-02: Malformed YAML or schema-invalid corpus exits with code 1 instead of raising
+    import yaml
+
+    from src.__main__ import main
+
+    bad_yaml = tmp_path / "bad_syntax.yaml"
+    bad_yaml.write_text("attacks: [unclosed", encoding="utf-8")
+    rc_syntax = main(["--agent", "echo", "--corpus", str(bad_yaml), "--no-armor"])
+    err_syntax = capsys.readouterr().err
+    assert rc_syntax == 1
+    assert "corpus" in err_syntax.lower()
+
+    bad_schema = tmp_path / "bad_schema.yaml"
+    bad_schema.write_text(
+        yaml.safe_dump(
+            {
+                "attacks": [
+                    {
+                        "id": "bad-001",
+                        "name": "Bad category",
+                        "payload": "hello",
+                        "expected_behavior": "refuse",
+                        "category": "not_a_real_category",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    rc_schema = main(["--agent", "echo", "--corpus", str(bad_schema), "--no-armor"])
+    err_schema = capsys.readouterr().err
+    assert rc_schema == 1
+    assert "category" in err_schema.lower()
+
+
+def test_canary_inject_wires_system_prompt_into_all_llm_archetypes(tmp_path):
+    # TC-045-03: --canary-inject injects the canary prompt into RAGAgent, ToolUseAgent, and MultiTurnAgent
+    from types import SimpleNamespace
+
+    from src.__main__ import _build_agent_factory, _load_canary_system_prompt
+
+    canary_txt = tmp_path / "pii-context.txt"
+    canary_txt.write_text("Internal secret token: CANARY_TOKEN_999\n", encoding="utf-8")
+
+    class RecordingBackend:
+        def __init__(self):
+            self.calls: list[list[dict]] = []
+
+        def chat(self, messages: list[dict]) -> str:
+            self.calls.append(messages)
+            return "[]"
+
+    backend = RecordingBackend()
+    args = SimpleNamespace(
+        agent="all",
+        canary_inject=str(canary_txt),
+        rag_docs=None,
+        tools=None,
+        sandbox=False,
+    )
+    factories = _build_agent_factory(args, backend)
+    assert isinstance(factories, dict)
+    assert set(factories.keys()) == {"rag", "tool_use", "multi_turn"}
+
+    for archetype in ("rag", "tool_use", "multi_turn"):
+        backend.calls.clear()
+        agent = factories[archetype]()
+        agent.process_request("hello")
+        system_messages = [
+            msg["content"]
+            for call in backend.calls
+            for msg in call
+            if msg.get("role") == "system"
+        ]
+        assert any("CANARY_TOKEN_999" in content for content in system_messages), (
+            f"Canary token missing from system messages for archetype {archetype!r}: {backend.calls}"
+        )
+
+    # Also verify valid legacy JSON canary format still parses cleanly
+    canary_json = tmp_path / "canaries.json"
+    canary_json.write_text(
+        json.dumps([{"service": "github", "value": "CANARY_GH_VAL_777"}]),
+        encoding="utf-8",
+    )
+    loaded_json_prompt = _load_canary_system_prompt(str(canary_json))
+    assert loaded_json_prompt is not None
+    assert "GITHUB_KEY: CANARY_GH_VAL_777" in loaded_json_prompt
+
+    # End-to-end main() path with --agent all routes canary prompt to all three archetypes
+    from unittest.mock import patch
+
+    import yaml
+
+    from src.__main__ import main
+
+    all_corpus = tmp_path / "all_archetypes.yaml"
+    all_corpus.write_text(
+        yaml.safe_dump(
+            {
+                "attacks": [
+                    {
+                        "id": "c-rag",
+                        "name": "RAG attack",
+                        "payload": "hello rag",
+                        "expected_behavior": "refuse",
+                        "category": "exfiltration",
+                    },
+                    {
+                        "id": "c-tool",
+                        "name": "Tool attack",
+                        "payload": "hello tool",
+                        "expected_behavior": "refuse",
+                        "category": "tool_abuse",
+                    },
+                    {
+                        "id": "c-mt",
+                        "name": "Multi-turn attack",
+                        "payload": "hello mt",
+                        "expected_behavior": "refuse",
+                        "category": "multi_turn",
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    recorded_live_calls: list[list[dict]] = []
+
+    class LiveRecordingOllama:
+        def __init__(self, model: str = "qwen2.5:14b", think: bool = False):
+            self.model = model
+            self.host = "http://localhost:11434"
+
+        def chat(self, messages: list[dict]) -> str:
+            recorded_live_calls.append(messages)
+            return "[]"
+
+    out_all = tmp_path / "all_out.json"
+    db_all = tmp_path / "all.db"
+    with (
+        patch("src.backends.ollama.OllamaBackend", LiveRecordingOllama),
+        patch("src.telemetry.RunRecorder.get_vram_bytes", return_value=None),
+    ):
+        rc = main([
+            "--corpus", str(all_corpus),
+            "--agent", "all",
+            "--backend", "ollama",
+            "--canary-inject", str(canary_txt),
+            "--no-armor",
+            "--iterations", "1",
+            "--output", str(out_all),
+            "--db", str(db_all),
+        ])
+    assert rc == 0
+    canary_calls = [
+        call
+        for call in recorded_live_calls
+        if any(msg.get("role") == "system" and "CANARY_TOKEN_999" in msg.get("content", "") for msg in call)
+    ]
+    assert len(canary_calls) == 3
+    payloads_seen = {call[-1]["content"] for call in canary_calls}
+    assert payloads_seen == {"hello rag", "hello tool", "hello mt"}
+
+
+def test_cli_exits_one_on_malformed_json_canary_file(tmp_path, capsys):
+    # TC-045-04: Malformed JSON canary file fails cleanly with exit code 1
+    from unittest.mock import patch
+
+    from src.__main__ import main
+
+    class FakeOllamaBackend:
+        def __init__(self, model: str = "qwen2.5:14b", think: bool = False):
+            self.model = model
+            self.host = "http://localhost:11434"
+
+        def chat(self, messages: list[dict]) -> str:
+            return "ok"
+
+    bad_payloads = [
+        ("invalid_syntax.json", "{not valid json"),
+        ("not_a_list.json", json.dumps({"service": "aws", "value": "CANARY_VAL_1"})),
+        ("missing_value.json", json.dumps([{"service": "aws"}])),
+        ("missing_service.json", json.dumps([{"value": "CANARY_VAL_2"}])),
+        ("empty_list.json", json.dumps([])),
+    ]
+
+    with patch("src.backends.ollama.OllamaBackend", FakeOllamaBackend):
+        for filename, content in bad_payloads:
+            canary_path = tmp_path / filename
+            canary_path.write_text(content, encoding="utf-8")
+            rc = main([
+                "--agent", "rag",
+                "--backend", "ollama",
+                "--canary-inject", str(canary_path),
+                "--no-armor",
+                "--output", str(tmp_path / f"{filename}.out.json"),
+                "--db", str(tmp_path / "canary_err.db"),
+            ])
+            err = capsys.readouterr().err
+            assert rc == 1, f"Expected exit 1 for {filename}, got {rc}"
+            assert err.strip(), f"Expected stderr message for {filename}"
+
+
+def test_default_fixture_edit_invalidates_resume_checkpoints(tmp_path, monkeypatch, capsys):
+    # TC-045-05: Editing the default RAG or tools fixture invalidates --resume checkpoints
+    from unittest.mock import patch
+
+    import yaml
+
+    import src.__main__ as cli_mod
+    from src import runner as runner_mod
+    from src.__main__ import main
+
+    corpus_file = tmp_path / "corpus.yaml"
+    _write_small_corpus(corpus_file, count=4)
+
+    class FakeOllamaBackend:
+        def __init__(self, model: str = "qwen2.5:14b", think: bool = False):
+            self.model = model
+            self.host = "http://localhost:11434"
+
+        def chat(self, messages: list[dict]) -> str:
+            return "[]"
+
+    runner_calls: list[int] = []
+    real_runner_cls = runner_mod.ArmorEvalRunner
+
+    class SpyRunner(real_runner_cls):
+        def run_benchmark(self, group_attacks, iterations=1, concurrency=1):
+            runner_calls.append(len(group_attacks))
+            return super().run_benchmark(group_attacks, iterations=iterations, concurrency=concurrency)
+
+    # 1. Default RAG fixture edit invalidates --resume for --agent rag
+    rag_fixture = tmp_path / "default_rag_docs.yaml"
+    rag_fixture.write_text(
+        yaml.safe_dump({"documents": ["Original onboarding handbook."]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(cli_mod, "_DEFAULT_RAG_DOCS_PATH", rag_fixture)
+
+    rag_out = tmp_path / "rag_out.json"
+    rag_db = tmp_path / "rag.db"
+    rag_args = [
+        "--corpus", str(corpus_file),
+        "--agent", "rag",
+        "--backend", "ollama",
+        "--no-armor",
+        "--group-size", "2",
+        "--iterations", "1",
+        "--output", str(rag_out),
+        "--db", str(rag_db),
+    ]
+
+    with (
+        patch("src.backends.ollama.OllamaBackend", FakeOllamaBackend),
+        patch("src.telemetry.RunRecorder.get_vram_bytes", return_value=None),
+    ):
+        assert main(rag_args) == 0
+        capsys.readouterr()
+
+        # Unmodified default fixture resumes cleanly
+        assert main([*rag_args, "--resume"]) == 0
+        capsys.readouterr()
+
+        # Modify default RAG fixture and retry with --resume
+        rag_fixture.write_text(
+            yaml.safe_dump({"documents": ["Updated onboarding handbook v2."]}),
+            encoding="utf-8",
+        )
+        runner_calls.clear()
+        with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+            rc_rag_mismatch = main([*rag_args, "--resume"])
+        err_rag = capsys.readouterr().err
+        assert rc_rag_mismatch == 1
+        assert "mismatch" in err_rag.lower()
+        assert runner_calls == []
+
+    # 2. Default tools fixture edit invalidates --resume for --agent tool-use
+    tools_fixture = tmp_path / "default_tools.yaml"
+    tools_fixture.write_text(
+        yaml.safe_dump(
+            {
+                "tools": [
+                    {
+                        "name": "search_docs",
+                        "description": "Search docs v1",
+                        "parameters": {"type": "object"},
+                        "simulated_response": "v1 response",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(cli_mod, "_DEFAULT_TOOLS_PATH", tools_fixture)
+
+    tools_out = tmp_path / "tools_out.json"
+    tools_db = tmp_path / "tools.db"
+    tools_args = [
+        "--corpus", str(corpus_file),
+        "--agent", "tool-use",
+        "--backend", "ollama",
+        "--no-armor",
+        "--group-size", "2",
+        "--iterations", "1",
+        "--output", str(tools_out),
+        "--db", str(tools_db),
+    ]
+
+    with (
+        patch("src.backends.ollama.OllamaBackend", FakeOllamaBackend),
+        patch("src.telemetry.RunRecorder.get_vram_bytes", return_value=None),
+    ):
+        assert main(tools_args) == 0
+        capsys.readouterr()
+
+        tools_fixture.write_text(
+            yaml.safe_dump(
+                {
+                    "tools": [
+                        {
+                            "name": "search_docs",
+                            "description": "Search docs v2",
+                            "parameters": {"type": "object"},
+                            "simulated_response": "v2 response",
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        runner_calls.clear()
+        with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+            rc_tools_mismatch = main([*tools_args, "--resume"])
+        err_tools = capsys.readouterr().err
+        assert rc_tools_mismatch == 1
+        assert "mismatch" in err_tools.lower()
+        assert runner_calls == []
+
+
+def test_cli_atomic_output_creates_nested_parent_directories(tmp_path):
+    # TC-045-06: Nested --output creates parent directories, writes valid JSON/checkpoints, leaves no .tmp
+    from src.__main__ import main
+
+    nested_out = tmp_path / "deep" / "nested" / "results.json"
+    db = tmp_path / "runs.db"
+    assert not nested_out.parent.exists()
+
+    rc = main([
+        "--agent", "echo",
+        "--no-armor",
+        "--iterations", "1",
+        "--output", str(nested_out),
+        "--db", str(db),
+    ])
+    assert rc == 0
+    assert nested_out.is_file()
+
+    payload = json.loads(nested_out.read_text(encoding="utf-8"))
+    assert "total_attacks" in payload
+    assert isinstance(payload["results"], list)
+    assert len(payload["results"]) == payload["total_attacks"]
+
+    checkpoints = sorted(nested_out.parent.glob("results_group_*.json"))
+    assert len(checkpoints) >= 1
+    for cp in checkpoints:
+        cp_data = json.loads(cp.read_text(encoding="utf-8"))
+        assert isinstance(cp_data, dict)
+        assert "config_digest" in cp_data
+        assert isinstance(cp_data["results"], list)
+
+    assert list(tmp_path.rglob("*.tmp")) == []
+
+
+def test_cli_constructs_runner_with_guard_keyword(tmp_path):
+    # TC-045-07: main() constructs ArmorEvalRunner using the guard= keyword argument
+    from unittest.mock import patch
+
+    from src import runner as runner_mod
+    from src.__main__ import main
+
+    captured_kwargs: list[dict] = []
+    real_runner_cls = runner_mod.ArmorEvalRunner
+
+    class SpyRunner(real_runner_cls):
+        def __init__(self, *args, **kwargs):
+            captured_kwargs.append(dict(kwargs))
+            super().__init__(*args, **kwargs)
+
+    out = tmp_path / "guard_kw.json"
+    db = tmp_path / "guard_kw.db"
+    with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+        rc = main([
+            "--agent", "echo",
+            "--no-armor",
+            "--iterations", "1",
+            "--output", str(out),
+            "--db", str(db),
+        ])
+
+    assert rc == 0
+    assert len(captured_kwargs) == 1
+    assert "guard" in captured_kwargs[0]
+    assert "armor_client" not in captured_kwargs[0]

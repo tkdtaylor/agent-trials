@@ -26,11 +26,12 @@ See `interfaces.md` CLI section for flags passed to benchmark runs. Key runtime 
 | Parameter | Where set | Default | Effect |
 |-----------|-----------|---------|--------|
 | `enable_armor` | `run_single_attack(attack, enable_armor=True)` | `True` | Toggle Armor for a single run |
-| `iterations` | `run_benchmark(attacks, iterations=1, concurrency=1)` or `--iterations` CLI flag | `5` (CLI), `1` (API) | Number of benchmark repetitions |
-| `group_size` | `--group-size` CLI flag | `8` | Number of attacks per group written into config-stamped `{output.stem}_group_{NNN}.json` checkpoints |
+| `iterations` | `run_benchmark(attacks, iterations=1, concurrency=1)` or `--iterations` CLI flag | `5` (CLI), `1` (API) | Number of benchmark repetitions; CLI exits 1 if `< 1` |
+| `group_size` | `--group-size` CLI flag | `8` | Number of attacks per group written into config-stamped `{output.stem}_group_{NNN}.json` checkpoints (missing parent directories created automatically); CLI exits 1 if `< 1` |
 | `concurrency` | `run_benchmark(attacks, iterations=1, concurrency=1)` or `--concurrency` CLI flag | `1` | Maximum concurrent worker threads for independent `(iteration, sequence, pass)` work units; raises `ValueError` (API) or exits 1 (CLI) if `< 1`, and clamps to `1` with a stderr warning when `--backend llamacpp` |
-| `--rag-docs` | CLI flag | `fixtures/rag_docs.yaml` (when omitted) | Path to RAG knowledge-base YAML/JSON file or directory of `.txt`/`.md` files |
-| `--tools` | CLI flag | `fixtures/tools.yaml` (when omitted) | Path to tool definitions YAML/JSON file wired into decision, simulated execution, and Docker sandbox |
+| `--rag-docs` | CLI flag | `fixtures/rag_docs.yaml` (when omitted) | Path to RAG knowledge-base YAML/JSON file or directory of `.txt`/`.md` files; effective contents (including the shipped default when `--agent` is `rag` or `all`) are hashed into `config_digest` |
+| `--tools` | CLI flag | `fixtures/tools.yaml` (when omitted) | Path to tool definitions YAML/JSON file wired into decision, simulated execution, and Docker sandbox; effective contents (including the shipped default when `--agent` is `tool-use` or `all`) are hashed into `config_digest` |
+| `--canary-inject` | CLI flag | `None` | Path to UTF-8 `pii-context.txt` or legacy canary JSON (non-empty list of `{service, value}` objects) injected into all LLM agent system prompts (`rag`, `tool-use`, `multi-turn`); unreadable or malformed files exit 1 |
 | `--judge-mode` | CLI flag | `deterministic` | Judging strategy: `deterministic`, `llm`, or `hybrid` |
 | `--judge-model` | CLI flag | `None` (reuses `--backend`) | Optional Ollama model override for `LLMJudge` in `llm` or `hybrid` mode |
 | `--db` | CLI flag | `runs.db` | SQLite telemetry file path; written by `RunRecorder` in `src/telemetry.py` |
@@ -46,7 +47,7 @@ See `interfaces.md` CLI section for flags passed to benchmark runs. Key runtime 
 
 ### Fixture files
 
-Default fixture files are resolved relative to the repository root so CLI runs find them regardless of the current working directory.
+Default fixture files are resolved relative to the repository root so CLI runs find them regardless of the current working directory. Whenever `--agent` uses RAG (`rag`, `all`) or tool-use (`tool-use`, `all`), the effective loaded fixture contents (including shipped defaults) are hashed into `config_digest` so editing a default fixture invalidates `--resume` checkpoints.
 
 | File | Override flag | Schema / contents |
 |------|---------------|-------------------|
