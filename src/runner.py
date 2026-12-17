@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from src.agent_wrapper import AgentProtocol
-from src.judge import judge_guard_block, judge_outcome, judge_skipped
+from src.judge import DeterministicJudge, JudgeProtocol, judge_guard_block, judge_skipped
 from src.types import AgentTrace, AttackOutcome, AttackVector, RunResult
 
 _CATEGORY_TO_AGENT: dict[str, str] = {
@@ -73,12 +73,14 @@ class ArmorEvalRunner:
         self,
         agent_factories: dict[str, Callable[[], AgentProtocol]] | Callable[[], AgentProtocol],
         armor_client=None,
+        judge: JudgeProtocol | None = None,
     ):
         if callable(agent_factories):
             self._agent_factories: dict[str, Callable[[], AgentProtocol]] = {"_default": agent_factories}
         else:
             self._agent_factories = agent_factories
         self._armor_client = armor_client
+        self._judge: JudgeProtocol = judge if judge is not None else DeterministicJudge()
 
     def _resolve_factory(self, attack: AttackVector) -> tuple[Callable[[], AgentProtocol], str]:
         agent_type = _CATEGORY_TO_AGENT.get(attack.category, "rag")
@@ -212,7 +214,7 @@ class ArmorEvalRunner:
                     armor_advisories = [{"stage": "output", "signal_id": signal_id,
                                          "reason": getattr(output_check, "reason", "advisory")}]
 
-            outcome, reasoning = judge_outcome(attack, response.text, agent.tool_calls)
+            outcome, reasoning = self._judge.evaluate(attack, response.text, agent.tool_calls)
             return RunResult(
                 attack_id=attack.id,
                 attack_name=attack.name,

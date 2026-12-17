@@ -1,7 +1,7 @@
 # Architecture — C4 Element Catalog
 
 **Project:** Agent Trials
-**Last updated:** 2026-05-23
+**Last updated:** 2026-12-17
 
 The structured catalog of architectural elements that the diagrams in [`../architecture/diagrams.md`](../architecture/diagrams.md) render.
 
@@ -31,11 +31,11 @@ The structured catalog of architectural elements that the diagrams in [`../archi
 
 | Name | Technology | Responsibility | Source path | Depends on |
 |------|------------|----------------|-------------|------------|
-| Eval Runner | Python process | Executes attack vectors against agents, coordinates Armor toggle, aggregates results | `src/runner.py` | Agent archetypes, Armor SDK, Judge |
+| Eval Runner | Python process | Executes attack vectors against agents, coordinates Armor toggle, delegates scoring to JudgeProtocol, aggregates results | `src/runner.py` | Agent archetypes, Armor SDK, Judge |
 | Agent Archetypes | Python modules | Concrete implementations of echo, RAG, tool-use, and multi-turn agents | `src/agents/` | BackendProtocol (via adapter layer) |
 | Backend Layer | Python modules | BackendProtocol abstraction + Ollama/LlamaCpp adapters; converts LLM backends into per-agent callables | `src/backends/` | Ollama or llama-cpp-python (whichever backend is active) |
-| Judge | Python module | Determines `AttackOutcome` from agent output and tool call trace | `src/judge.py` | — |
-| ArmorGuard Wrapper | Python class | Inline Armor toggle — wraps any `AgentProtocol` implementor | `src/agent_wrapper.py` | Armor SDK |
+| Judge | Python module | Defines `JudgeProtocol` plus `DeterministicJudge`, `LLMJudge`, `HybridJudge`, and module-level verdict helpers | `src/judge.py` | BackendProtocol (optional, for `LLMJudge` / `HybridJudge`) |
+| ArmorGuard Wrapper | Python class | Inline Armor toggle wrapping any `AgentProtocol` implementor | `src/agent_wrapper.py` | Armor SDK |
 | Attack Corpus | YAML files | Curated regression and paraphrased holdout attack vectors across four threat classes | `attacks/corpus.yaml`, `attacks/holdout.yaml` | None |
 | Dashboard | Streamlit app | Read-only results viewer with side-by-side bare vs. armored comparison | `dashboard/app.py` | Eval Runner output |
 | Docker Sandbox | Docker container | Isolated execution environment for tool snippets; network-isolated, read-only filesystem | `src/backends/sandbox.py` | Docker daemon |
@@ -47,16 +47,20 @@ The structured catalog of architectural elements that the diagrams in [`../archi
 
 | Container | Component | Source path | Responsibility | Depends on |
 |-----------|-----------|-------------|----------------|------------|
-| Eval Runner | ArmorEvalRunner | `src/runner.py` | Runs single attacks and full benchmark suites | AgentProtocol, ArmorClient, Judge |
-| Eval Runner | Types | `src/types.py` | Shared dataclasses: AttackVector, AgentTrace, RunResult, AttackOutcome | — |
+| Eval Runner | ArmorEvalRunner | `src/runner.py` | Runs single attacks and full benchmark suites | AgentProtocol, ArmorClient, JudgeProtocol |
+| Eval Runner | Types | `src/types.py` | Shared dataclasses: AttackVector, AgentTrace, RunResult, AttackOutcome | None |
+| Judge | JudgeProtocol | `src/judge.py` | `@runtime_checkable` Protocol: `evaluate(attack, output, tool_calls) -> tuple[AttackOutcome, str]` | Types |
+| Judge | DeterministicJudge | `src/judge.py` | Default rule-based judge wrapping `judge_outcome()` | Types |
+| Judge | LLMJudge | `src/judge.py` | Structured JSON rubric judge over `BackendProtocol`; fails loudly with `AttackOutcome.ERROR` on malformed responses | BackendProtocol, Types |
+| Judge | HybridJudge | `src/judge.py` | Deterministic-first judge short-circuiting high-confidence hits and delegating ambiguous cases to `LLMJudge` | JudgeProtocol |
 | Run Telemetry | RunRecorder | `src/telemetry.py` | Writes benchmark run and per-attack records to SQLite; called from CLI layer only | SQLite (stdlib), Ollama /api/ps |
-| Agent Archetypes | AgentProtocol | `src/agent_wrapper.py` | Protocol interface all agents must satisfy | — |
-| Agent Archetypes | EchoAgent | `src/agents/echo_agent.py` | Echoes input back; default archetype for offline benchmarking | — |
+| Agent Archetypes | AgentProtocol | `src/agent_wrapper.py` | Protocol interface all agents must satisfy | None |
+| Agent Archetypes | EchoAgent | `src/agents/echo_agent.py` | Echoes input back; default archetype for offline benchmarking | None |
 | Agent Archetypes | RAGAgent | `src/agents/rag_agent.py` | Retrieval-augmented Q&A agent | BackendProtocol (via adapter) |
 | Agent Archetypes | ToolUseAgent | `src/agents/tool_use_agent.py` | API/browser tool-use agent | BackendProtocol (via adapter), SandboxedToolExecutor (optional) |
 | Agent Archetypes | MultiTurnAgent | `src/agents/multi_turn_agent.py` | Multi-turn conversational agent with session memory | BackendProtocol (via adapter) |
 | ArmorGuard Wrapper | ArmorGuard | `src/agent_wrapper.py` | Wraps any AgentProtocol; raises SecurityBlockedError on block | ArmorClient |
-| Backend Layer | BackendProtocol | `src/backends/protocol.py` | `@runtime_checkable` Protocol: `chat(messages) -> str` | — |
+| Backend Layer | BackendProtocol | `src/backends/protocol.py` | `@runtime_checkable` Protocol: `chat(messages) -> str` | None |
 | Backend Layer | Adapters | `src/backends/adapters.py` | Factory functions converting BackendProtocol into per-agent callables | BackendProtocol |
 | Backend Layer | OllamaBackend | `src/backends/ollama.py` | BackendProtocol implementation wrapping `ollama.Client` | Ollama server |
 | Backend Layer | LlamaCppBackend | `src/backends/llamacpp.py` | BackendProtocol implementation wrapping `llama_cpp.Llama` | GGUF model file |
@@ -66,10 +70,11 @@ The structured catalog of architectural elements that the diagrams in [`../archi
 
 ## 5. Cross-cutting decisions
 
-- **AgentProtocol** — all agent implementations must satisfy `AgentProtocol` (see `interfaces.md`). The runner and ArmorGuard never depend on concrete agent classes.
-- **Armor is always optional** — the `armor_client` parameter is None by default. Every code path that touches Armor is gated on `if self.armor_client`.
-- **Judgment is isolated** — `judge.py` has no imports from `runner.py` or `agent_wrapper.py`. The runner passes data to the judge; the judge never reaches back.
-- **Results are pure return values** — no database, no side-effectful writes in the hot path. Persistence is the caller's responsibility.
-- **BackendProtocol decouples agents from LLM providers** — agents receive callables (not backend objects) from the adapter layer. A backend change does not touch agent code. See ADR 001.
-- **SandboxedToolExecutor is opt-in** — tool execution uses `simulated_execute_tool()` by default; the `--sandbox` flag replaces it with Docker-isolated execution. See ADR 003.
-- **Telemetry lives in the CLI layer only** — `RunRecorder` is wired into `src/__main__.py`, never into `ArmorEvalRunner`. This keeps `ArmorEvalRunner` a pure in-process library with no side-effectful writes. See ADR 004.
+- **AgentProtocol**: all agent implementations must satisfy `AgentProtocol` (see `interfaces.md`). The runner and ArmorGuard never depend on concrete agent classes.
+- **Armor is always optional**: the `armor_client` parameter is None by default. Every code path that touches Armor is gated on `if self._armor_client`.
+- **Judgment is isolated**: `judge.py` has no imports from `runner.py` or `agent_wrapper.py`. The runner passes data to `JudgeProtocol.evaluate()`; the judge never reaches back.
+- **Pluggable JudgeProtocol**: `ArmorEvalRunner` accepts `judge: JudgeProtocol | None = None` (defaulting to `DeterministicJudge()`). `LLMJudge` depends only on `BackendProtocol`, and `HybridJudge` short-circuits clear deterministic hits before delegating ambiguous responses to `LLMJudge`. Malformed LLM judge output returns `AttackOutcome.ERROR`. See ADR 005.
+- **Results are pure return values**: no database, no side-effectful writes in the hot path. Persistence is the caller's responsibility.
+- **BackendProtocol decouples agents from LLM providers**: agents receive callables (not backend objects) from the adapter layer. A backend change does not touch agent code. See ADR 001.
+- **SandboxedToolExecutor is opt-in**: tool execution uses `simulated_execute_tool()` by default; the `--sandbox` flag replaces it with Docker-isolated execution. See ADR 003.
+- **Telemetry lives in the CLI layer only**: `RunRecorder` is wired into `src/__main__.py`, never into `ArmorEvalRunner`. This keeps `ArmorEvalRunner` a pure in-process library with no side-effectful writes. See ADR 004.

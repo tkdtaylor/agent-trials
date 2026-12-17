@@ -177,6 +177,34 @@ def _build_backend(args):
     return None
 
 
+def _build_judge(args, backend):
+    from src.judge import DeterministicJudge, HybridJudge, LLMJudge
+
+    mode = getattr(args, "judge_mode", "deterministic")
+    if mode == "deterministic":
+        return DeterministicJudge()
+
+    judge_model = getattr(args, "judge_model", None)
+    if judge_model:
+        from src.backends.ollama import OllamaBackend
+
+        judge_backend = OllamaBackend(model=judge_model)
+    elif backend is not None:
+        judge_backend = backend
+    else:
+        raise ValueError(
+            f"Judge mode '{mode}' requires an LLM backend. "
+            "Provide --backend ollama, --backend llamacpp, or --judge-model."
+        )
+
+    llm_judge = LLMJudge(judge_backend)
+    if mode == "llm":
+        return llm_judge
+    if mode == "hybrid":
+        return HybridJudge(DeterministicJudge(), llm_judge)
+    raise ValueError(f"Unsupported judge mode: {mode!r}")
+
+
 def _load_canary_system_prompt(canary_path: str | None) -> str | None:
     if not canary_path:
         return None
@@ -363,6 +391,17 @@ def _build_parser() -> argparse.ArgumentParser:
              "into the agent system prompt so exfiltration attacks have real honeypot values to steal",
     )
     parser.add_argument(
+        "--judge-mode",
+        choices=["deterministic", "llm", "hybrid"],
+        default="deterministic",
+        help="Outcome judging strategy: deterministic (default), llm, or hybrid (deterministic-first with LLM fallback)",
+    )
+    parser.add_argument(
+        "--judge-model",
+        default=None,
+        help="Optional Ollama model override for LLM/hybrid judge (defaults to active --backend)",
+    )
+    parser.add_argument(
         "--output",
         default="results.json",
         metavar="PATH",
@@ -393,6 +432,14 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
+    if args.judge_mode in {"llm", "hybrid"} and args.backend is None and not args.judge_model:
+        print(
+            f"Error: --judge-mode '{args.judge_mode}' requires an LLM backend. "
+            "Provide --backend ollama, --backend llamacpp, or --judge-model.",
+            file=sys.stderr,
+        )
+        return 1
+
     rag_docs: list[str] | None = None
     if args.rag_docs is not None:
         try:
@@ -418,6 +465,11 @@ def main(argv: list[str] | None = None) -> int:
     from src.telemetry import RunRecorder
 
     backend = _build_backend(args)
+    try:
+        judge = _build_judge(args, backend)
+    except ValueError as e:
+        print(f"Error building judge: {e}", file=sys.stderr)
+        return 1
     try:
         agent_factory = _build_agent_factory(args, backend, rag_docs=rag_docs, tools=tools)
     except (FileNotFoundError, ValueError, OSError) as e:
@@ -451,7 +503,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     t0 = time.monotonic()
-    runner = ArmorEvalRunner(agent_factory, armor_client=armor_client)
+    runner = ArmorEvalRunner(agent_factory, armor_client=armor_client, judge=judge)
 
     # Split attacks into groups and run them, with checkpoint support
     groups = split_into_groups(attacks, args.group_size)

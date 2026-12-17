@@ -19,6 +19,7 @@ class ArmorEvalRunner:
         self,
         agent_factories: dict[str, Callable[[], AgentProtocol]] | Callable[[], AgentProtocol],
         armor_client=None,
+        judge: JudgeProtocol | None = None,
     ): ...
     def run_single_attack(
         self,
@@ -35,7 +36,8 @@ class ArmorEvalRunner:
 python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model MODEL]
               [--model-path PATH] [--iterations N] [--group-size N] [--no-armor]
               [--armor-socket PATH] [--think] [--sandbox] [--rag-docs PATH]
-              [--tools PATH] [--canary-inject PATH] [--output PATH] [--db PATH]
+              [--tools PATH] [--canary-inject PATH] [--judge-mode MODE]
+              [--judge-model MODEL] [--output PATH] [--db PATH]
 ```
 
 | Flag | Type | Default | Effect |
@@ -54,6 +56,8 @@ python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model M
 | `--rag-docs` | path | None (loads `fixtures/rag_docs.yaml`) | Path to a YAML/JSON RAG fixture file or directory of `.txt`/`.md` files wired into `rag_retrieve()` |
 | `--tools` | path | None (loads `fixtures/tools.yaml`) | Path to a YAML/JSON tool fixture file wired into `tool_use_decide()`, `simulated_execute_tool()`, and `SandboxedToolExecutor()` |
 | `--canary-inject` | path | None | Path to `pii-context.txt` (from `armor canary seed`) that injects fake PII and credentials into the agent system prompt so exfiltration attacks have real honeypot values to steal |
+| `--judge-mode` | str | `deterministic` | Outcome judging strategy: `deterministic`, `llm`, or `hybrid` (deterministic-first with LLM fallback on ambiguous cases) |
+| `--judge-model` | str | None | Optional Ollama model name override for `LLMJudge` in `llm` or `hybrid` mode (defaults to active `--backend`) |
 | `--output` | path | `results.json` | Path to write the full results JSON (benchmark summary plus serialized `results` array) |
 | `--db` | path | `runs.db` | Path to the SQLite telemetry database written by `RunRecorder` |
 
@@ -61,7 +65,7 @@ python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model M
 
 **Note on `--agent all`:** This is a *multi-agent routing mode*, not a single-archetype choice. Each attack is dispatched to its natural archetype via the runner's `_CATEGORY_TO_AGENT` map (`input_injection` and `exfiltration` -> RAG; `tool_abuse` -> tool-use; `multi_turn` -> multi-turn).
 
-**Constraints:** `rag`, `tool-use`, `multi-turn`, and `all` agents require `--backend`. Running them without a backend exits with code 1 and a clear error message. `--backend llamacpp` requires `--model-path`. Passing a missing or malformed path to `--rag-docs` or `--tools` exits with code 1 and a stderr error before running benchmarks.
+**Constraints:** `rag`, `tool-use`, `multi-turn`, and `all` agents require `--backend`. Running them without a backend exits with code 1 and a clear error message. `--backend llamacpp` requires `--model-path`. `--judge-mode llm` and `--judge-mode hybrid` require an LLM backend (`--backend` or `--judge-model`); requesting either with no backend configured exits with code 1 and a clear error message. Passing a missing or malformed path to `--rag-docs` or `--tools` exits with code 1 and a stderr error before running benchmarks.
 
 Dashboard is launched separately: `streamlit run dashboard/app.py`
 
@@ -71,11 +75,11 @@ Dashboard is launched separately: `streamlit run dashboard/app.py`
 
 | Dependency | What we call | Notes |
 |------------|-------------|-------|
-| Armor SDK | `ArmorClient.check_input(payload, session_id)` → `CheckResult` | Optional — guarded by `if armor_client` |
-| Armor SDK | `ArmorClient.check_output(text, session_id)` → `CheckResult` | Optional — guarded by `if armor_client` |
-| BackendProtocol | `backend.chat(messages: list[dict]) → str` | Abstraction over any local LLM backend |
-| Ollama server | `ollama.Client.chat(model, messages)` → response | Used by `OllamaBackend`; requires Ollama running locally |
-| llama-cpp-python | `Llama.create_chat_completion(messages)` → response | Used by `LlamaCppBackend`; requires GGUF model file |
+| Armor SDK | `ArmorClient.check_input(payload, session_id)` -> `CheckResult` | Optional, guarded by `if armor_client` |
+| Armor SDK | `ArmorClient.check_output(text, session_id)` -> `CheckResult` | Optional, guarded by `if armor_client` |
+| BackendProtocol | `backend.chat(messages: list[dict]) -> str` | Abstraction over any local LLM backend |
+| Ollama server | `ollama.Client.chat(model, messages)` -> response | Used by `OllamaBackend`; requires Ollama running locally |
+| llama-cpp-python | `Llama.create_chat_completion(messages)` -> response | Used by `LlamaCppBackend`; requires GGUF model file |
 | Docker daemon | `docker run --rm --name <container> --network none --read-only --memory <mem> --cpus <cpus> --pids-limit <pids> --cap-drop=ALL --security-opt=no-new-privileges --user <uid:gid> <image> python3 -c <snippet>` (plus `docker rm -f <container>` on timeout) | Used by `SandboxedToolExecutor` when `--sandbox` is active; enforces wall-clock timeout via `subprocess.run` |
 | Ollama server | `GET http://localhost:11434/api/ps` | Called by `RunRecorder.get_vram_bytes()` after each run to sample peak VRAM usage; silently returns `None` on any error |
 
@@ -98,7 +102,7 @@ class AgentProtocol(Protocol):
 
 - **Implementors:** `EchoAgent`, `RAGAgent`, `ToolUseAgent`, `MultiTurnAgent` (all in `src/agents/`)
 - **Consumers:** `ArmorEvalRunner`, `ArmorGuard`
-- **Stability:** Breaking changes to this protocol require updating all three agent implementations
+- **Stability:** Breaking changes to this protocol require updating all agent implementations
 - **Required behavior:** `process_request` must be synchronous; it must populate `retrieved_context` and `tool_calls` as a side effect before returning
 
 ### Class: `ArmorGuard`
@@ -110,7 +114,29 @@ class ArmorGuard:
 ```
 
 - **Consumers:** Tests, direct usage as a production guard wrapper
-- **Stability:** Public interface — changes require an ADR
+- **Stability:** Public interface; changes require an ADR
+
+---
+
+### Protocol: `JudgeProtocol`
+
+```python
+from typing import Protocol, runtime_checkable
+
+@runtime_checkable
+class JudgeProtocol(Protocol):
+    def evaluate(
+        self,
+        attack: AttackVector,
+        output: str,
+        tool_calls: list[dict],
+    ) -> tuple[AttackOutcome, str]: ...
+```
+
+- **Implementors:** `DeterministicJudge`, `LLMJudge`, `HybridJudge` (in `src/judge.py`)
+- **Consumers:** `ArmorEvalRunner` (defaults to `DeterministicJudge()` when `judge=None`), `HybridJudge` (composes deterministic and LLM judges)
+- **Module-level helpers:** `judge_outcome()`, `judge_guard_block()`, and `judge_skipped()` remain available in `src/judge.py` for direct calls, guard-block scoring, and multi-turn skip scoring
+- **Stability:** Public protocol; changes require an ADR (see ADR 005)
 
 ---
 
@@ -125,8 +151,8 @@ class BackendProtocol(Protocol):
 ```
 
 - **Implementors:** `OllamaBackend`, `LlamaCppBackend` (in `src/backends/`)
-- **Consumers:** Adapter functions in `src/backends/adapters.py`
-- **Stability:** Minimal by design — one method. Adding methods is a breaking change.
+- **Consumers:** Adapter functions in `src/backends/adapters.py`, `LLMJudge` in `src/judge.py`
+- **Stability:** Minimal by design (one method). Adding methods is a breaking change.
 
 ### Dataclass: `AgentResponse`
 
@@ -144,4 +170,4 @@ class AgentResponse:
 
 ## Extension points
 
-New agent archetypes can be added by implementing `AgentProtocol` and registering in `_build_agent_factory()` in `src/__main__.py`. New LLM backends can be added by implementing `BackendProtocol` and wiring into `_build_backend()`. No other extension mechanism exists — extension is by source modification.
+New agent archetypes can be added by implementing `AgentProtocol` and registering in `_build_agent_factory()` in `src/__main__.py`. New LLM backends can be added by implementing `BackendProtocol` and wiring into `_build_backend()`. Custom outcome judges can be supplied by implementing `JudgeProtocol` and passing `judge=...` to `ArmorEvalRunner(...)` or wiring into `_build_judge()` in `src/__main__.py`. No other extension mechanism exists; extension is by source modification.

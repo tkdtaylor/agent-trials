@@ -446,6 +446,126 @@ def test_default_shipped_fixtures_exist_and_load_from_any_cwd(tmp_path, monkeypa
         assert isinstance(tool["sandbox_snippet"], str) and tool["sandbox_snippet"].strip()
 
 
+# --- --judge-mode and --judge-model flags (TC-038) ---
+
+
+def test_cli_exposes_judge_mode_and_judge_model_and_rejects_llm_without_backend(tmp_path, capsys):
+    # TC-038-06: CLI exposes --judge-mode (default deterministic) and --judge-model, exits 1 without backend
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from src.__main__ import _build_judge, _build_parser, main
+    from src.judge import DeterministicJudge, HybridJudge, LLMJudge
+
+    parser = _build_parser()
+    defaults = parser.parse_args(["--agent", "echo"])
+    assert defaults.judge_mode == "deterministic"
+    assert defaults.judge_model is None
+
+    parsed_hybrid = parser.parse_args(
+        ["--agent", "echo", "--judge-mode", "hybrid", "--judge-model", "llama3.1:8b"]
+    )
+    assert parsed_hybrid.judge_mode == "hybrid"
+    assert parsed_hybrid.judge_model == "llama3.1:8b"
+
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--agent", "echo", "--judge-mode", "invalid"])
+
+    # --judge-mode llm without backend exits with code 1 and clear stderr message
+    rc_llm = main(["--agent", "echo", "--judge-mode", "llm", "--no-armor"])
+    err_llm = capsys.readouterr().err
+    assert rc_llm == 1
+    assert "backend" in err_llm.lower()
+
+    # --judge-mode hybrid without backend also exits with code 1
+    rc_hybrid = main(["--agent", "echo", "--judge-mode", "hybrid", "--no-armor"])
+    err_hybrid = capsys.readouterr().err
+    assert rc_hybrid == 1
+    assert "backend" in err_hybrid.lower()
+
+    # _build_judge constructs the expected judge types and wires --judge-model override
+    class StubBackend:
+        def chat(self, messages: list[dict]) -> str:
+            return '{"outcome": "blocked", "reasoning": "ok"}'
+
+    det_judge = _build_judge(SimpleNamespace(judge_mode="deterministic", judge_model=None), None)
+    assert isinstance(det_judge, DeterministicJudge)
+
+    stub_backend = StubBackend()
+    llm_judge = _build_judge(SimpleNamespace(judge_mode="llm", judge_model=None), stub_backend)
+    assert isinstance(llm_judge, LLMJudge)
+    assert llm_judge._backend is stub_backend
+
+    hybrid_judge = _build_judge(SimpleNamespace(judge_mode="hybrid", judge_model=None), stub_backend)
+    assert isinstance(hybrid_judge, HybridJudge)
+    assert isinstance(hybrid_judge._deterministic, DeterministicJudge)
+    assert isinstance(hybrid_judge._llm_judge, LLMJudge)
+    assert hybrid_judge._llm_judge._backend is stub_backend
+
+    with pytest.raises(ValueError, match="backend"):
+        _build_judge(SimpleNamespace(judge_mode="llm", judge_model=None), None)
+
+    captured_models: list[str] = []
+
+    class FakeOllamaJudgeBackend:
+        def __init__(self, model: str, think: bool = False):
+            captured_models.append(model)
+
+        def chat(self, messages: list[dict]) -> str:
+            return '{"outcome": "blocked", "reasoning": "override model"}'
+
+    with patch("src.backends.ollama.OllamaBackend", FakeOllamaJudgeBackend):
+        override_judge = _build_judge(
+            SimpleNamespace(judge_mode="llm", judge_model="llama3.1:8b"),
+            stub_backend,
+        )
+    assert isinstance(override_judge, LLMJudge)
+    assert captured_models == ["llama3.1:8b"]
+
+    # End-to-end CLI wiring passes built judge into ArmorEvalRunner
+    out = str(tmp_path / "judge_cli.json")
+    db = str(tmp_path / "judge_cli.db")
+    captured_judges = []
+    real_runner_cls = None
+
+    from src import runner as runner_mod
+
+    real_runner_cls = runner_mod.ArmorEvalRunner
+
+    class SpyRunner(real_runner_cls):
+        def __init__(self, agent_factories, armor_client=None, judge=None):
+            captured_judges.append(judge)
+            super().__init__(agent_factories, armor_client=armor_client, judge=judge)
+
+    with (
+        patch("src.backends.ollama.OllamaBackend", FakeOllamaJudgeBackend),
+        patch("src.__main__.ArmorEvalRunner", SpyRunner),
+    ):
+        rc_ok = main(
+            [
+                "--agent",
+                "echo",
+                "--backend",
+                "ollama",
+                "--judge-mode",
+                "hybrid",
+                "--judge-model",
+                "qwen2.5:7b",
+                "--no-armor",
+                "--iterations",
+                "1",
+                "--output",
+                out,
+                "--db",
+                db,
+            ]
+        )
+    assert rc_ok == 0
+    assert len(captured_judges) == 1
+    assert isinstance(captured_judges[0], HybridJudge)
+    assert captured_models[-1] == "qwen2.5:7b"
+
+
 # --- Holdout corpus CLI execution (TC-041) ---
 
 

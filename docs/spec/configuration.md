@@ -30,7 +30,17 @@ See `interfaces.md` CLI section for flags passed to benchmark runs. Key runtime 
 | `group_size` | `--group-size` CLI flag | `8` | Number of attacks per group (for checkpoint-based resumption) |
 | `--rag-docs` | CLI flag | `fixtures/rag_docs.yaml` (when omitted) | Path to RAG knowledge-base YAML/JSON file or directory of `.txt`/`.md` files |
 | `--tools` | CLI flag | `fixtures/tools.yaml` (when omitted) | Path to tool definitions YAML/JSON file wired into decision, simulated execution, and Docker sandbox |
+| `--judge-mode` | CLI flag | `deterministic` | Judging strategy: `deterministic`, `llm`, or `hybrid` |
+| `--judge-model` | CLI flag | `None` (reuses `--backend`) | Optional Ollama model override for `LLMJudge` in `llm` or `hybrid` mode |
 | `--db` | CLI flag | `runs.db` | SQLite telemetry file path; written by `RunRecorder` in `src/telemetry.py` |
+
+### Judge modes
+
+| Mode | Judge constructed | Backend requirement | Behavior |
+|------|-------------------|---------------------|----------|
+| `deterministic` | `DeterministicJudge()` | None | Rule-based scoring via `judge_outcome()`; offline and reproducible |
+| `llm` | `LLMJudge(backend)` | `--backend` or `--judge-model` (exits 1 if neither is set) | Sends structured JSON rubric prompt over `BackendProtocol`; malformed or invalid verdicts return `AttackOutcome.ERROR` |
+| `hybrid` | `HybridJudge(DeterministicJudge(), LLMJudge(backend))` | `--backend` or `--judge-model` (exits 1 if neither is set) | Short-circuits clear deterministic hits and delegates ambiguous `ignore`/`refuse` responses to `LLMJudge` |
 
 ### Fixture files
 
