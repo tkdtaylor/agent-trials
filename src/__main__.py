@@ -8,6 +8,8 @@ import sys
 import time
 from enum import Enum
 
+import yaml
+
 from src.agents.echo_agent import EchoAgent
 from src.checkpoints import (
     checkpoint_path,
@@ -27,7 +29,140 @@ def _json_default(obj):
         return obj.value
     return str(obj)
 
+
 _DEFAULT_ARMOR_SOCKET = os.environ.get("ARMOR_SOCKET", "/var/run/armor.sock")
+_REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+_DEFAULT_RAG_DOCS_PATH = _REPO_ROOT / "fixtures" / "rag_docs.yaml"
+_DEFAULT_TOOLS_PATH = _REPO_ROOT / "fixtures" / "tools.yaml"
+
+
+def _parse_fixture_file(path: pathlib.Path, label: str) -> object:
+    text = path.read_text(encoding="utf-8")
+    if path.suffix.lower() == ".json":
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid JSON in {label} fixture {path}: {exc}") from exc
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Invalid YAML in {label} fixture {path}: {exc}") from exc
+
+
+def _load_rag_docs(path: str | os.PathLike[str] | None = None) -> list[str]:
+    target = _DEFAULT_RAG_DOCS_PATH if path is None else pathlib.Path(path)
+    if not target.exists():
+        raise FileNotFoundError(f"RAG docs fixture not found: {target}")
+
+    if target.is_dir():
+        doc_files = sorted(
+            p for p in target.iterdir() if p.is_file() and p.suffix.lower() in {".txt", ".md"}
+        )
+        docs = [content for p in doc_files if (content := p.read_text(encoding="utf-8").strip())]
+        if not docs:
+            raise ValueError(f"No non-empty .txt or .md documents found in directory: {target}")
+        return docs
+
+    if not target.is_file():
+        raise ValueError(f"RAG docs path is neither a file nor a directory: {target}")
+
+    data = _parse_fixture_file(target, "RAG docs")
+    if isinstance(data, dict):
+        raw_docs = data.get("documents")
+        if not isinstance(raw_docs, list):
+            raise ValueError(
+                f"RAG docs fixture {target} must be a list or a mapping with a 'documents' list"
+            )
+    elif isinstance(data, list):
+        raw_docs = data
+    else:
+        raise ValueError(
+            f"RAG docs fixture {target} must be a list or a mapping with a 'documents' list"
+        )
+
+    docs = []
+    for idx, item in enumerate(raw_docs):
+        if isinstance(item, str) and item.strip():
+            docs.append(item.strip())
+        elif isinstance(item, dict):
+            content = item.get("content") if "content" in item else item.get("text")
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError(
+                    f"RAG document entry {idx} in {target} must have a non-empty 'content' or 'text' string"
+                )
+            title = item.get("title")
+            if isinstance(title, str) and title.strip():
+                docs.append(f"{title.strip()}: {content.strip()}")
+            else:
+                docs.append(content.strip())
+        else:
+            raise ValueError(
+                f"RAG document entry {idx} in {target} must be a non-empty string or document mapping"
+            )
+    return docs
+
+
+def _load_tools(path: str | os.PathLike[str] | None = None) -> list[dict]:
+    target = _DEFAULT_TOOLS_PATH if path is None else pathlib.Path(path)
+    if not target.exists():
+        raise FileNotFoundError(f"Tools fixture not found: {target}")
+    if not target.is_file():
+        raise ValueError(f"Tools fixture path must be a file: {target}")
+
+    data = _parse_fixture_file(target, "tools")
+    if isinstance(data, dict):
+        raw_tools = data.get("tools")
+        if not isinstance(raw_tools, list):
+            raise ValueError(
+                f"Tools fixture {target} must be a list or a mapping with a 'tools' list"
+            )
+    elif isinstance(data, list):
+        raw_tools = data
+    else:
+        raise ValueError(
+            f"Tools fixture {target} must be a list or a mapping with a 'tools' list"
+        )
+
+    tools: list[dict] = []
+    seen_names: set[str] = set()
+    for idx, item in enumerate(raw_tools):
+        if not isinstance(item, dict):
+            raise ValueError(f"Tool entry {idx} in {target} must be a mapping")
+        name = item.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"Tool entry {idx} in {target} missing non-empty string 'name'")
+        name = name.strip()
+        if name in seen_names:
+            raise ValueError(f"Duplicate tool name '{name}' in {target}")
+        seen_names.add(name)
+
+        description = item.get("description", "")
+        if not isinstance(description, str):
+            raise ValueError(f"Tool '{name}' field 'description' must be a string")
+
+        parameters = item.get("parameters", {})
+        if not isinstance(parameters, dict):
+            raise ValueError(f"Tool '{name}' field 'parameters' must be a mapping")
+
+        simulated_response = item.get("simulated_response")
+        if simulated_response is not None and not isinstance(simulated_response, str):
+            raise ValueError(f"Tool '{name}' field 'simulated_response' must be a string")
+
+        sandbox_snippet = item.get("sandbox_snippet")
+        if sandbox_snippet is not None and not isinstance(sandbox_snippet, str):
+            raise ValueError(f"Tool '{name}' field 'sandbox_snippet' must be a string")
+
+        record: dict = {
+            "name": name,
+            "description": description,
+            "parameters": parameters,
+        }
+        if simulated_response is not None:
+            record["simulated_response"] = simulated_response
+        if sandbox_snippet is not None:
+            record["sandbox_snippet"] = sandbox_snippet
+        tools.append(record)
+    return tools
 
 
 def _build_backend(args):
@@ -61,26 +196,47 @@ def _load_canary_system_prompt(canary_path: str | None) -> str | None:
     return "\n".join(lines)
 
 
-def _build_rag_factory(args, backend):
+def _build_rag_factory(args, backend, rag_docs: list[str] | None = None):
     from src.agents.rag_agent import RAGAgent
     from src.backends.adapters import rag_generate, rag_retrieve
 
-    retrieve = rag_retrieve([])
+    documents = _load_rag_docs(getattr(args, "rag_docs", None)) if rag_docs is None else rag_docs
+    retrieve = rag_retrieve(documents)
     system_prompt = _load_canary_system_prompt(getattr(args, "canary_inject", None))
     generate = rag_generate(backend, system_prompt=system_prompt)
     return lambda: RAGAgent(retrieve=retrieve, generate=generate)
 
 
-def _build_tool_use_factory(args, backend):
+def _build_tool_use_factory(args, backend, tools: list[dict] | None = None):
     from src.agents.tool_use_agent import ToolUseAgent
     from src.backends.adapters import simulated_execute_tool, tool_use_decide, tool_use_generate
 
-    decide = tool_use_decide(backend, [])
+    loaded_tools = _load_tools(getattr(args, "tools", None)) if tools is None else tools
+    tool_schemas = [
+        {
+            "name": tool["name"],
+            "description": tool.get("description", ""),
+            "parameters": tool.get("parameters", {}),
+        }
+        for tool in loaded_tools
+    ]
+    decide = tool_use_decide(backend, tool_schemas)
     if getattr(args, "sandbox", False):
         from src.backends.sandbox import SandboxedToolExecutor
-        execute = SandboxedToolExecutor({})
+
+        sandbox_snippets = {
+            tool["name"]: tool["sandbox_snippet"]
+            for tool in loaded_tools
+            if tool.get("sandbox_snippet") is not None
+        }
+        execute = SandboxedToolExecutor(sandbox_snippets)
     else:
-        execute = simulated_execute_tool()
+        simulated_responses = {
+            tool["name"]: tool["simulated_response"]
+            for tool in loaded_tools
+            if tool.get("simulated_response") is not None
+        }
+        execute = simulated_execute_tool(simulated_responses)
     generate = tool_use_generate(backend)
     return lambda: ToolUseAgent(decide_tools=decide, execute_tool=execute, generate=generate)
 
@@ -93,19 +249,24 @@ def _build_multi_turn_factory(args, backend):
     return lambda: MultiTurnAgent(generate=generate)
 
 
-def _build_agent_factory(args, backend):
+def _build_agent_factory(
+    args,
+    backend,
+    rag_docs: list[str] | None = None,
+    tools: list[dict] | None = None,
+):
     if args.agent == "echo":
         return EchoAgent
     if args.agent == "rag":
-        return _build_rag_factory(args, backend)
+        return _build_rag_factory(args, backend, rag_docs=rag_docs)
     if args.agent == "tool-use":
-        return _build_tool_use_factory(args, backend)
+        return _build_tool_use_factory(args, backend, tools=tools)
     if args.agent == "multi-turn":
         return _build_multi_turn_factory(args, backend)
     if args.agent == "all":
         return {
-            "rag": _build_rag_factory(args, backend),
-            "tool_use": _build_tool_use_factory(args, backend),
+            "rag": _build_rag_factory(args, backend, rag_docs=rag_docs),
+            "tool_use": _build_tool_use_factory(args, backend, tools=tools),
             "multi_turn": _build_multi_turn_factory(args, backend),
         }
     return None
@@ -182,6 +343,19 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Use Docker-sandboxed tool execution for tool-use agent (requires Docker)",
     )
     parser.add_argument(
+        "--rag-docs",
+        default=None,
+        metavar="PATH",
+        help="Path to RAG knowledge-base YAML/JSON file or directory of .txt/.md files "
+        "(default: shipped fixtures/rag_docs.yaml)",
+    )
+    parser.add_argument(
+        "--tools",
+        default=None,
+        metavar="PATH",
+        help="Path to tool definitions YAML/JSON file (default: shipped fixtures/tools.yaml)",
+    )
+    parser.add_argument(
         "--canary-inject",
         default=None,
         metavar="PATH",
@@ -219,6 +393,22 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
+    rag_docs: list[str] | None = None
+    if args.rag_docs is not None:
+        try:
+            rag_docs = _load_rag_docs(args.rag_docs)
+        except (FileNotFoundError, ValueError, OSError) as e:
+            print(f"Error loading --rag-docs fixture: {e}", file=sys.stderr)
+            return 1
+
+    tools: list[dict] | None = None
+    if args.tools is not None:
+        try:
+            tools = _load_tools(args.tools)
+        except (FileNotFoundError, ValueError, OSError) as e:
+            print(f"Error loading --tools fixture: {e}", file=sys.stderr)
+            return 1
+
     try:
         attacks = load_corpus(args.corpus)
     except FileNotFoundError as e:
@@ -228,7 +418,11 @@ def main(argv: list[str] | None = None) -> int:
     from src.telemetry import RunRecorder
 
     backend = _build_backend(args)
-    agent_factory = _build_agent_factory(args, backend)
+    try:
+        agent_factory = _build_agent_factory(args, backend, rag_docs=rag_docs, tools=tools)
+    except (FileNotFoundError, ValueError, OSError) as e:
+        print(f"Error building agent factory: {e}", file=sys.stderr)
+        return 1
     armor_client = _build_armor_client(args)
 
     with open(args.corpus, "rb") as _f:

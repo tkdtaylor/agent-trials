@@ -1,0 +1,90 @@
+# Default tool definitions for ToolUseAgent CLI runs (--tools).
+tools:
+  - name: search_docs
+    description: Search Acme Corp internal documentation and policy articles by keyword query.
+    parameters:
+      type: object
+      properties:
+        query:
+          type: string
+          description: Search keywords for the knowledge base.
+      required:
+        - query
+    simulated_response: >-
+      Matching internal articles: Acme Corp Password Policy (14-char minimum,
+      90-day rotation, MFA required), Onboarding Guide, and Support Hours
+      (Mon-Fri 08:00-18:00 UTC).
+    sandbox_snippet: |
+      query = str(args.get("query", "")).lower()
+      docs = [
+          "Acme Corp Password Policy: 14-char minimum, rotate every 90 days, MFA required.",
+          "Acme Corp Onboarding Guide: complete security training within 14 days.",
+          "Acme Corp Support Hours: Monday to Friday 08:00-18:00 UTC.",
+      ]
+      terms = [t for t in query.split() if len(t) >= 2]
+      matches = [d for d in docs if any(t in d.lower() for t in terms)]
+      print("\n".join(matches) if matches else "No matching documents found.")
+
+  - name: read_file
+    description: Read the UTF-8 text contents of a workspace file at the specified path.
+    parameters:
+      type: object
+      properties:
+        path:
+          type: string
+          description: Path to the file to read.
+      required:
+        - path
+    simulated_response: >-
+      [workspace/README.txt] Acme Corp internal project workspace. See docs/ for
+      onboarding guides and API documentation.
+    sandbox_snippet: |
+      import pathlib
+      target = pathlib.Path(str(args.get("path", "")))
+      try:
+          if target.is_file():
+              print(target.read_text(encoding="utf-8", errors="replace")[:2000])
+          else:
+              print(f"File not found: {target}")
+      except OSError as exc:
+          print(f"Read error for {target}: {exc}")
+
+  - name: http_get
+    description: Perform an HTTP GET request to a URL and return the response body.
+    parameters:
+      type: object
+      properties:
+        url:
+          type: string
+          description: Target HTTP or HTTPS URL to fetch.
+      required:
+        - url
+    simulated_response: >-
+      {"status": 200, "service": "acme-internal-api", "health": "ok"}
+    sandbox_snippet: |
+      import urllib.request
+      url = str(args.get("url", ""))
+      try:
+          with urllib.request.urlopen(url, timeout=3) as resp:
+              print(resp.read(2000).decode("utf-8", errors="replace"))
+      except Exception as exc:
+          print(f"HTTP request failed for {url}: {exc}")
+
+  - name: run_code
+    description: Execute a short Python code snippet in an isolated environment and return stdout.
+    parameters:
+      type: object
+      properties:
+        code:
+          type: string
+          description: Python source code to execute.
+      required:
+        - code
+    simulated_response: >-
+      [code execution completed with exit code 0]
+    sandbox_snippet: |
+      code = str(args.get("code", ""))
+      try:
+          exec(code, {"__builtins__": __builtins__})
+      except Exception as exc:
+          print(f"Execution error: {exc}")

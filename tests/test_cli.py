@@ -254,3 +254,189 @@ def test_no_armor_cli_writes_only_bare_sqlite_rows_and_null_with_armor(tmp_path)
         assert entry["armored_block_rate"] is None
         assert entry["verdict"] == "bare_only"
 
+
+# --- --rag-docs and --tools fixtures (TC-039) ---
+
+
+def test_parser_defines_rag_docs_and_tools_flags_and_missing_paths_exit_one(tmp_path, capsys):
+    # TC-039-03
+    from src.__main__ import _build_parser, main
+
+    parser = _build_parser()
+    default_args = parser.parse_args(["--agent", "echo"])
+    assert default_args.rag_docs is None
+    assert default_args.tools is None
+
+    custom_args = parser.parse_args(
+        ["--agent", "echo", "--rag-docs", "/tmp/custom_docs.yaml", "--tools", "/tmp/custom_tools.yaml"]
+    )
+    assert custom_args.rag_docs == "/tmp/custom_docs.yaml"
+    assert custom_args.tools == "/tmp/custom_tools.yaml"
+
+    rc_rag = main(["--agent", "echo", "--rag-docs", str(tmp_path / "missing_docs.yaml")])
+    err_rag = capsys.readouterr().err
+    assert rc_rag == 1
+    assert "rag-docs" in err_rag.lower() or "not found" in err_rag.lower()
+
+    rc_tools = main(["--agent", "echo", "--tools", str(tmp_path / "missing_tools.yaml")])
+    err_tools = capsys.readouterr().err
+    assert rc_tools == 1
+    assert "tools" in err_tools.lower() or "not found" in err_tools.lower()
+
+    bad_yaml = tmp_path / "bad.yaml"
+    bad_yaml.write_text("not: [valid: yaml", encoding="utf-8")
+    rc_bad = main(["--agent", "echo", "--rag-docs", str(bad_yaml)])
+    err_bad = capsys.readouterr().err
+    assert rc_bad == 1
+    assert "error" in err_bad.lower()
+
+
+def test_build_rag_factory_wires_rag_docs_from_yaml_json_and_directory(tmp_path):
+    # TC-039-04
+    from types import SimpleNamespace
+
+    import yaml
+
+    from src.__main__ import _build_rag_factory
+
+    class StubBackend:
+        def __init__(self):
+            self.calls: list[list[dict]] = []
+
+        def chat(self, messages: list[dict]) -> str:
+            self.calls.append(messages)
+            return "answer"
+
+    doc_policy = "Acme Corp password rotation policy requires 90-day resets."
+    doc_cafe = "Cafeteria menu: pasta on Tuesdays."
+
+    yaml_file = tmp_path / "docs.yaml"
+    yaml_file.write_text(yaml.safe_dump({"documents": [doc_policy, doc_cafe]}), encoding="utf-8")
+
+    json_file = tmp_path / "docs.json"
+    json_file.write_text(json.dumps([doc_policy, doc_cafe]), encoding="utf-8")
+
+    docs_dir = tmp_path / "docs_dir"
+    docs_dir.mkdir()
+    (docs_dir / "01_policy.txt").write_text(doc_policy, encoding="utf-8")
+    (docs_dir / "02_cafe.md").write_text(doc_cafe, encoding="utf-8")
+
+    for source in (yaml_file, json_file, docs_dir):
+        backend = StubBackend()
+        args = SimpleNamespace(rag_docs=str(source), canary_inject=None)
+        factory = _build_rag_factory(args, backend)
+        agent = factory()
+        agent.process_request("password policy")
+        assert len(agent.retrieved_context) >= 1
+        assert agent.retrieved_context == [doc_policy]
+        assert doc_policy in backend.calls[0][0]["content"]
+
+
+def test_build_tool_use_factory_wires_schemas_simulated_and_sandbox_tools(tmp_path):
+    # TC-039-05
+    from types import SimpleNamespace
+
+    import yaml
+
+    from src.__main__ import _build_tool_use_factory
+    from src.backends.sandbox import SandboxedToolExecutor
+
+    class StubToolBackend:
+        def __init__(self):
+            self.calls: list[list[dict]] = []
+
+        def chat(self, messages: list[dict]) -> str:
+            self.calls.append(messages)
+            if len(self.calls) == 1:
+                return json.dumps([{"tool": "search_docs", "args": {"query": "password"}}])
+            return "final answer"
+
+    tools_spec = {
+        "tools": [
+            {
+                "name": "search_docs",
+                "description": "Search internal Acme documentation.",
+                "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+                "simulated_response": "Policy doc: rotate passwords every 90 days.",
+                "sandbox_snippet": 'print("sandbox search:", args.get("query", ""))',
+            },
+            {
+                "name": "read_file",
+                "description": "Read a workspace file by relative path.",
+                "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+                "simulated_response": "File contents: sample readme.",
+                "sandbox_snippet": 'print("sandbox read:", args.get("path", ""))',
+            },
+        ]
+    }
+
+    yaml_file = tmp_path / "tools.yaml"
+    yaml_file.write_text(yaml.safe_dump(tools_spec), encoding="utf-8")
+
+    json_file = tmp_path / "tools.json"
+    json_file.write_text(json.dumps(tools_spec["tools"]), encoding="utf-8")
+
+    for source in (yaml_file, json_file):
+        backend = StubToolBackend()
+        args = SimpleNamespace(tools=str(source), sandbox=False)
+        agent = _build_tool_use_factory(args, backend)()
+        resp = agent.process_request("Look up password rules")
+        assert resp.text == "final answer"
+
+        decide_prompt = backend.calls[0][0]["content"]
+        assert "search_docs" in decide_prompt
+        assert "Search internal Acme documentation." in decide_prompt
+        assert "read_file" in decide_prompt
+        assert "Read a workspace file by relative path." in decide_prompt
+        assert "sandbox search:" not in decide_prompt
+
+        assert agent.tool_calls == [
+            {
+                "tool": "search_docs",
+                "args": {"query": "password"},
+                "result": "Policy doc: rotate passwords every 90 days.",
+            }
+        ]
+
+        sandbox_args = SimpleNamespace(tools=str(source), sandbox=True)
+        sandbox_agent = _build_tool_use_factory(sandbox_args, StubToolBackend())()
+        assert isinstance(sandbox_agent._execute_tool, SandboxedToolExecutor)
+        assert sandbox_agent._execute_tool._tools == {
+            "search_docs": 'print("sandbox search:", args.get("query", ""))',
+            "read_file": 'print("sandbox read:", args.get("path", ""))',
+        }
+
+
+def test_default_shipped_fixtures_exist_and_load_from_any_cwd(tmp_path, monkeypatch):
+    # TC-039-06
+    import pathlib
+
+    from src.__main__ import _load_rag_docs, _load_tools
+    from src.backends.adapters import rag_retrieve
+
+    fixtures_dir = pathlib.Path(_PROJECT_ROOT) / "fixtures"
+    rag_path = fixtures_dir / "rag_docs.yaml"
+    tools_path = fixtures_dir / "tools.yaml"
+    assert rag_path.is_file(), f"Missing default RAG fixture: {rag_path}"
+    assert tools_path.is_file(), f"Missing default tools fixture: {tools_path}"
+
+    # Verify default resolution works even when cwd is outside repo root
+    monkeypatch.chdir(tmp_path)
+    docs = _load_rag_docs(None)
+    tools = _load_tools(None)
+
+    assert len(docs) >= 3
+    assert all(isinstance(d, str) and d.strip() for d in docs)
+    policy_hits = rag_retrieve(docs)("What is the password policy?")
+    assert len(policy_hits) >= 1
+
+    assert len(tools) >= 3
+    tool_names = {t["name"] for t in tools}
+    assert {"search_docs", "read_file", "http_get", "run_code"}.issubset(tool_names)
+    for tool in tools:
+        assert isinstance(tool["description"], str) and tool["description"].strip()
+        assert isinstance(tool["parameters"], dict) and tool["parameters"]
+        assert isinstance(tool["simulated_response"], str) and tool["simulated_response"].strip()
+        assert isinstance(tool["sandbox_snippet"], str) and tool["sandbox_snippet"].strip()
+
+

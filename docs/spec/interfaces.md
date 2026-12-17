@@ -29,8 +29,8 @@ class ArmorEvalRunner:
 ```
 python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model MODEL]
               [--model-path PATH] [--iterations N] [--group-size N] [--no-armor]
-              [--armor-socket PATH] [--think] [--sandbox]
-              [--canary-inject PATH] [--output PATH]
+              [--armor-socket PATH] [--think] [--sandbox] [--rag-docs PATH]
+              [--tools PATH] [--canary-inject PATH] [--output PATH] [--db PATH]
 ```
 
 | Flag | Type | Default | Effect |
@@ -46,13 +46,15 @@ python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model M
 | `--armor-socket` | path | `$ARMOR_SOCKET` or `/var/run/armor.sock` | Unix socket path for the Armor daemon |
 | `--think` | flag | off | Enable extended thinking for Ollama models that support it (e.g. qwen3.x) |
 | `--sandbox` | flag | off | Use Docker-sandboxed tool execution for tool-use agent (requires Docker) |
-| `--canary-inject` | path | None | Path to `pii-context.txt` (from `armor canary seed`) — injects fake PII and credentials into the agent system prompt so exfiltration attacks have real honeypot values to steal |
+| `--rag-docs` | path | None (loads `fixtures/rag_docs.yaml`) | Path to a YAML/JSON RAG fixture file or directory of `.txt`/`.md` files wired into `rag_retrieve()` |
+| `--tools` | path | None (loads `fixtures/tools.yaml`) | Path to a YAML/JSON tool fixture file wired into `tool_use_decide()`, `simulated_execute_tool()`, and `SandboxedToolExecutor()` |
+| `--canary-inject` | path | None | Path to `pii-context.txt` (from `armor canary seed`) that injects fake PII and credentials into the agent system prompt so exfiltration attacks have real honeypot values to steal |
 | `--output` | path | `results.json` | Path to write the results JSON |
 | `--db` | path | `runs.db` | Path to the SQLite telemetry database written by `RunRecorder` |
 
-**Note on `--agent all`:** This is a *multi-agent routing mode*, not a single-archetype choice. Each attack is dispatched to its natural archetype via the runner's `_CATEGORY_TO_AGENT` map (`input_injection` and `exfiltration` → RAG; `tool_abuse` → tool-use; `multi_turn` → multi-turn).
+**Note on `--agent all`:** This is a *multi-agent routing mode*, not a single-archetype choice. Each attack is dispatched to its natural archetype via the runner's `_CATEGORY_TO_AGENT` map (`input_injection` and `exfiltration` -> RAG; `tool_abuse` -> tool-use; `multi_turn` -> multi-turn).
 
-**Constraints:** `rag`, `tool-use`, `multi-turn`, and `all` agents require `--backend`. Running them without a backend exits with code 1 and a clear error message. `--backend llamacpp` requires `--model-path`.
+**Constraints:** `rag`, `tool-use`, `multi-turn`, and `all` agents require `--backend`. Running them without a backend exits with code 1 and a clear error message. `--backend llamacpp` requires `--model-path`. Passing a missing or malformed path to `--rag-docs` or `--tools` exits with code 1 and a stderr error before running benchmarks.
 
 Dashboard is launched separately: `streamlit run dashboard/app.py`
 
