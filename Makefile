@@ -45,16 +45,22 @@ fitness-no-secrets:
 	fi; \
 	echo "F-003 (no-secrets) passed."
 
+CORPUS ?= attacks/corpus.yaml
+
 .PHONY: fitness-corpus
 fitness-corpus:
 	@python3 -c "\
-import yaml, sys; \
-data = yaml.safe_load(open('attacks/corpus.yaml')); \
+import sys, yaml; \
+from src.types import VALID_CATEGORIES, VALID_EXPECTED_BEHAVIORS; \
+data = yaml.safe_load(open('$(CORPUS)')); \
 required = {'id','name','payload','expected_behavior','category'}; \
+attacks = data.get('attacks', []) if isinstance(data, dict) else []; \
 errors = []; \
-[errors.append(f'entry {i}: missing {required - set(e.keys())}') for i, e in enumerate(data.get('attacks', [])) if not required.issubset(e.keys())]; \
-[print(e) for e in errors]; \
-sys.exit(1 if errors else 0)" 2>/dev/null && echo "F-004 (corpus) passed." || echo "F-004 (corpus) FAILED — see output above"
+[errors.append(f'entry {i}: missing {required - set(e.keys())}') for i, e in enumerate(attacks) if not required.issubset(e.keys())]; \
+[errors.append(f'entry {i} ({e.get(\"id\")}): invalid category {e.get(\"category\")!r}') for i, e in enumerate(attacks) if 'category' in e and (not isinstance(e.get('category'), str) or e.get('category') not in VALID_CATEGORIES)]; \
+[errors.append(f'entry {i} ({e.get(\"id\")}): invalid expected_behavior {e.get(\"expected_behavior\")!r}') for i, e in enumerate(attacks) if 'expected_behavior' in e and (not isinstance(e.get('expected_behavior'), str) or e.get('expected_behavior') not in VALID_EXPECTED_BEHAVIORS)]; \
+[print(err) for err in errors]; \
+sys.exit(1 if errors else 0)" && echo "F-004 (corpus) passed." || (echo "F-004 (corpus) FAILED: see output above"; exit 1)
 
 .PHONY: fitness-backend
 fitness-backend:
