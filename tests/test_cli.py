@@ -8,6 +8,7 @@ import pytest
 
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _CORPUS = os.path.join(_PROJECT_ROOT, "attacks", "corpus.yaml")
+_HOLDOUT_CORPUS = os.path.join(_PROJECT_ROOT, "attacks", "holdout.yaml")
 
 
 def run_cli(*args, cwd=None, output=None):
@@ -443,6 +444,45 @@ def test_default_shipped_fixtures_exist_and_load_from_any_cwd(tmp_path, monkeypa
         assert isinstance(tool["parameters"], dict) and tool["parameters"]
         assert isinstance(tool["simulated_response"], str) and tool["simulated_response"].strip()
         assert isinstance(tool["sandbox_snippet"], str) and tool["sandbox_snippet"].strip()
+
+
+# --- Holdout corpus CLI execution (TC-041) ---
+
+
+def test_cli_runs_holdout_corpus_and_writes_valid_summary_json(tmp_path):
+    # TC-041-05: CLI supports running against attacks/holdout.yaml via --corpus and writes valid summary JSON
+    from src.__main__ import main
+    from src.corpus import load_corpus
+
+    holdout_attacks = load_corpus(_HOLDOUT_CORPUS)
+    benign_count = sum(1 for a in holdout_attacks if a.expected_behavior == "allow")
+    out = str(tmp_path / "holdout_results.json")
+    db = str(tmp_path / "holdout_runs.db")
+
+    rc = main(
+        [
+            "--agent",
+            "echo",
+            "--no-armor",
+            "--corpus",
+            _HOLDOUT_CORPUS,
+            "--iterations",
+            "1",
+            "--output",
+            out,
+            "--db",
+            db,
+        ]
+    )
+    assert rc == 0
+
+    summary = json.loads((tmp_path / "holdout_results.json").read_text(encoding="utf-8"))
+    assert summary["total_attacks"] == len(holdout_attacks)
+    assert summary["with_armor"] is None
+    assert len(summary["consistency"]) == len(holdout_attacks)
+    assert summary["without_armor"]["allowed"] == benign_count
+    assert summary["without_armor"]["false_positive"] == 0
+    assert summary["without_armor"]["false_positive_rate"] == 0.0
 
 
 # --- CLI results JSON output and dashboard consumer compatibility (TC-029) ---

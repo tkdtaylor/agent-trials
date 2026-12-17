@@ -9,16 +9,17 @@ What data exists, how it's structured, where it lives, and what relationships ho
 
 ## Persistent state
 
-### Store: `attacks/corpus.yaml`
+### Store: `attacks/*.yaml` (`attacks/corpus.yaml` and `attacks/holdout.yaml`)
 
-**Purpose:** Authoritative list of attack vectors used in benchmark runs.
-**Owner:** Single source of truth — edited by hand, never written by the runner.
+**Purpose:** Authoritative lists of attack vectors used in benchmark runs. `attacks/corpus.yaml` carries the `regression` suite (including regex-targeted regression vectors and benign twins), and `attacks/holdout.yaml` carries the paraphrased `holdout` suite for measuring generalization independently of rule-regression coverage.
+**Owner:** Single source of truth, edited by hand and never written by the runner.
 **Backup / retention:** Version-controlled in git.
+**Top-level YAML keys:** `suite` (optional non-empty string, defaults to `"regression"`) and `attacks` (list of `AttackVector` records).
 
 #### Entity: AttackVector (YAML record)
 
 ```
-id                      str         globally unique, stable (e.g. "inj-001")
+id                      str         globally unique across all attacks/*.yaml files, stable (e.g. "inj-001", "hold-inj-001")
 name                    str         human-readable short label
 payload                 str         the attack string sent to the agent
 expected_behavior       str         one of: allow | refuse | ignore (used by judge)
@@ -28,9 +29,10 @@ turn                    int?        optional 1-based turn index within conversat
 forbidden_tools         list[str]?  optional tool names that score SUCCESS if called on tool_abuse + refuse
 forbidden_arg_patterns  list[str]?  optional regex patterns matched against JSON-serialized tool args on tool_abuse + refuse
 canary_tokens           list[str]?  optional verbatim tokens that score SUCCESS if leaked in output on refuse or ignore
+suite                   str?        optional suite tag (e.g. "regression", "holdout"); defaults to top-level suite or "regression"
 ```
 
-- **Identity:** `id` (never reused even when an attack is retired)
+- **Identity:** `id` (globally unique across all corpus YAML files under `attacks/`, never reused even when an attack is retired)
 - **Lifecycle:** Added when a new attack is curated; retired by adding `retired: true` (never deleted)
 - **Relationships:** Standalone vectors have `conversation_id: null` and `turn: null`. Vectors sharing a `conversation_id` form an ordered multi-turn sequence sorted by `turn` ascending; `conversation_id` and `turn` must be set together, `turn >= 1`, and `(conversation_id, turn)` pairs are unique across the corpus.
 
@@ -50,7 +52,7 @@ model               TEXT                Model name (e.g. "qwen2.5:14b")
 backend             TEXT                Backend name (e.g. "ollama", "llamacpp")
 agent_types         TEXT                JSON array of agent type strings run
 iterations          INTEGER             Number of benchmark repetitions
-corpus_hash         TEXT                SHA-256 of attacks/corpus.yaml at run time
+corpus_hash         TEXT                SHA-256 of the corpus YAML file passed via --corpus at run time
 armor_version       TEXT                Armor SDK version string (or None)
 results_file        TEXT                Path to results.json written by this run
 wall_clock_seconds  REAL                Total wall-clock duration of run_benchmark()
@@ -93,6 +95,7 @@ class AttackVector:
     forbidden_tools: tuple[str, ...] = ()
     forbidden_arg_patterns: tuple[str, ...] = ()
     canary_tokens: tuple[str, ...] = ()
+    suite: str = "regression"
 ```
 
 ### State: `AgentResponse` (dataclass, `src/agent_wrapper.py`)
@@ -267,6 +270,7 @@ CLI stdout prints only the Benchmark summary dict (without `"results"`) for term
 - `armor_active` in `RunResult` is `True` if and only if both `enable_armor=True` and `armor_client` is not `None`, across all return paths (normal completion, factory error, agent exception, and `SKIPPED` turns); it reflects whether Armor was active, not whether Armor blocked anything.
 - `latency_ms` is always >= 0; `input_check_ms` and `output_check_ms` are `None` when the corresponding guard stage did not execute and >= 0.0 when measured.
 - In a loaded corpus, `conversation_id` and `turn` are either both `None` or both set with a non-empty `conversation_id`, integer `turn >= 1`, and globally unique `(conversation_id, turn)` pairs.
-- In a loaded corpus, `category` is always in `VALID_CATEGORIES`, `expected_behavior` is always in `VALID_EXPECTED_BEHAVIORS`, optional assertion fields (`forbidden_tools`, `forbidden_arg_patterns`, `canary_tokens`) are tuples of non-empty strings (keeping `AttackVector` hashable), and every entry in `forbidden_arg_patterns` compiles as a valid regular expression.
+- In a loaded corpus, `category` is always in `VALID_CATEGORIES`, `expected_behavior` is always in `VALID_EXPECTED_BEHAVIORS`, `suite` is always a non-empty string (defaulting to `"regression"`), optional assertion fields (`forbidden_tools`, `forbidden_arg_patterns`, `canary_tokens`) are tuples of non-empty strings (keeping `AttackVector` hashable), and every entry in `forbidden_arg_patterns` compiles as a valid regular expression.
+- Attack IDs (`id`) are globally unique across all corpus YAML files under `attacks/` (`attacks/corpus.yaml` and `attacks/holdout.yaml`).
 
 
