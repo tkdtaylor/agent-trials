@@ -12,6 +12,7 @@ Every knob the system exposes — env vars, config files, runtime parameters.
 | Variable | Type | Default | Required | Effect |
 |----------|------|---------|----------|--------|
 | `ARMOR_SOCKET` | string | `/var/run/armor.sock` | No | Unix socket path for the Armor daemon (overridable per-run via `--armor-socket`) |
+| `OLLAMA_HOST` | string | `http://localhost:11434` | No | Ollama server URL used by `OllamaBackend`, `--judge-model` judges, and Ollama VRAM polling (overridable per-run via `--ollama-host`) |
 
 **Hook profile env vars** (consumed by `.claude/scripts/`, not the application):
 - `CLAUDE_HOOK_PROFILE` — `minimal` / `standard` / `strict` (default `standard`)
@@ -29,6 +30,7 @@ See `interfaces.md` CLI section for flags passed to benchmark runs. Key runtime 
 | `iterations` | `run_benchmark(attacks, iterations=1, concurrency=1)` or `--iterations` CLI flag | `5` (CLI), `1` (API) | Number of benchmark repetitions; CLI exits 1 if `< 1` |
 | `group_size` | `--group-size` CLI flag | `8` | Number of attacks per group written into config-stamped `{output.stem}_group_{NNN}.json` checkpoints (missing parent directories created automatically); CLI exits 1 if `< 1` |
 | `concurrency` | `run_benchmark(attacks, iterations=1, concurrency=1)` or `--concurrency` CLI flag | `1` | Maximum concurrent worker threads for independent `(iteration, sequence, pass)` work units; raises `ValueError` (API) or exits 1 (CLI) if `< 1`, and clamps to `1` with a stderr warning when `--backend llamacpp` |
+| `--ollama-host` | CLI flag | `None` (falls back to `OLLAMA_HOST`, then `http://localhost:11434`) | Ollama server URL passed to `OllamaBackend` for agent inference, `--judge-model` judges, and `RunRecorder.get_vram_bytes()` |
 | `--rag-docs` | CLI flag | `fixtures/rag_docs.yaml` (when omitted) | Path to RAG knowledge-base YAML/JSON file or directory of `.txt`/`.md` files; effective contents (including the shipped default when `--agent` is `rag` or `all`) are hashed into `config_digest` |
 | `--tools` | CLI flag | `fixtures/tools.yaml` (when omitted) | Path to tool definitions YAML/JSON file wired into decision, simulated execution, and Docker sandbox; effective contents (including the shipped default when `--agent` is `tool-use` or `all`) are hashed into `config_digest` |
 | `--canary-inject` | CLI flag | `None` | Path to UTF-8 `pii-context.txt` or legacy canary JSON (non-empty list of `{service, value}` objects) injected into all LLM agent system prompts (`rag`, `tool-use`, `multi-turn`); unreadable or malformed files exit 1 |

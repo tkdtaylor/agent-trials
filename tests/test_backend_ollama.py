@@ -7,21 +7,27 @@ from src.backends.protocol import BackendProtocol
 
 
 @pytest.fixture
-def mock_client():
-    with patch("src.backends.ollama.ollama.Client") as mock_cls:
-        instance = MagicMock()
-        instance.chat.return_value = MagicMock(message=MagicMock(content="hello from ollama"))
-        mock_cls.return_value = instance
-        yield instance
+def mock_ollama():
+    fake_ollama = MagicMock()
+    instance = MagicMock()
+    instance.chat.return_value = MagicMock(message=MagicMock(content="hello from ollama"))
+    fake_ollama.Client.return_value = instance
+    with patch("src.backends.ollama.ollama", fake_ollama):
+        yield fake_ollama, instance
+
+
+@pytest.fixture
+def mock_client(mock_ollama):
+    _, instance = mock_ollama
+    return instance
 
 
 # --- Protocol compliance ---
 
 
-def test_ollama_backend_satisfies_protocol():
+def test_ollama_backend_satisfies_protocol(mock_client):
     # TC-020-01
-    with patch("src.backends.ollama.ollama.Client"):
-        assert isinstance(OllamaBackend(), BackendProtocol)
+    assert isinstance(OllamaBackend(), BackendProtocol)
 
 
 # --- Constructor ---
@@ -33,8 +39,9 @@ def test_default_model(mock_client):
     assert backend.model == "qwen2.5:14b"
 
 
-def test_default_host(mock_client):
+def test_default_host(mock_client, monkeypatch):
     # TC-020-03
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
     backend = OllamaBackend()
     assert backend.host == "http://localhost:11434"
 
@@ -44,6 +51,57 @@ def test_model_and_host_configurable(mock_client):
     backend = OllamaBackend(model="llama3", host="http://remote:11434")
     assert backend.model == "llama3"
     assert backend.host == "http://remote:11434"
+
+
+# --- Host resolution and optional import safety (Task 046) ---
+
+
+def test_host_resolves_env_var_default_and_explicit_override(mock_ollama, monkeypatch):
+    # TC-046-01
+    fake_ollama, _ = mock_ollama
+
+    monkeypatch.setenv("OLLAMA_HOST", "http://gpu-box:11434")
+    backend_env = OllamaBackend()
+    assert backend_env.host == "http://gpu-box:11434"
+    fake_ollama.Client.assert_called_with(host="http://gpu-box:11434")
+
+    backend_override = OllamaBackend(host="http://override:11434")
+    assert backend_override.host == "http://override:11434"
+    fake_ollama.Client.assert_called_with(host="http://override:11434")
+
+    monkeypatch.setenv("OLLAMA_HOST", "   ")
+    backend_blank = OllamaBackend()
+    assert backend_blank.host == "http://localhost:11434"
+    fake_ollama.Client.assert_called_with(host="http://localhost:11434")
+
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    backend_default = OllamaBackend()
+    assert backend_default.host == "http://localhost:11434"
+    fake_ollama.Client.assert_called_with(host="http://localhost:11434")
+
+
+def test_ollama_backend_raises_clear_import_error_when_ollama_missing():
+    # TC-046-02
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    with (
+        patch("src.backends.ollama.ollama", None),
+        pytest.raises(ImportError, match="ollama") as exc_info,
+    ):
+        OllamaBackend()
+    assert "agent-trials[ollama]" in str(exc_info.value)
+
+    module_path = Path(__file__).parent.parent / "src" / "backends" / "ollama.py"
+    spec = importlib.util.spec_from_file_location("_test_ollama_missing", module_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    with patch.dict(sys.modules, {"ollama": None}):
+        spec.loader.exec_module(mod)
+    assert mod.ollama is None
+    with pytest.raises(ImportError, match="ollama"):
+        mod.OllamaBackend()
 
 
 # --- chat() ---

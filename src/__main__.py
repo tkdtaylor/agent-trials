@@ -184,7 +184,11 @@ def _build_backend(args):
     if args.backend == "ollama":
         from src.backends.ollama import OllamaBackend
 
-        return OllamaBackend(model=args.model, think=args.think)
+        return OllamaBackend(
+            model=args.model,
+            host=getattr(args, "ollama_host", None),
+            think=args.think,
+        )
     if args.backend == "llamacpp":
         from src.backends.llamacpp import LlamaCppBackend
 
@@ -203,7 +207,10 @@ def _build_judge(args, backend):
     if judge_model:
         from src.backends.ollama import OllamaBackend
 
-        judge_backend = OllamaBackend(model=judge_model)
+        judge_backend = OllamaBackend(
+            model=judge_model,
+            host=getattr(args, "ollama_host", None),
+        )
     elif backend is not None:
         judge_backend = backend
     else:
@@ -436,6 +443,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Local LLM backend for real agent archetypes",
     )
     parser.add_argument("--model", default="qwen2.5:14b", help="Model name (Ollama backend)")
+    parser.add_argument(
+        "--ollama-host",
+        default=None,
+        metavar="URL",
+        help="Ollama server URL (default: $OLLAMA_HOST or http://localhost:11434)",
+    )
     parser.add_argument("--model-path", default=None, help="GGUF model file path (LlamaCpp backend)")
     parser.add_argument(
         "--think",
@@ -731,9 +744,11 @@ def main(argv: list[str] | None = None) -> int:
     final_summary = runner._aggregate_results(attacks, all_results)
 
     if args.backend == "ollama" and backend is not None:
+        from src.backends.ollama import resolve_ollama_host
+
         peak_vram = RunRecorder.get_vram_bytes(
             model=args.model,
-            host=getattr(backend, "host", "http://localhost:11434"),
+            host=getattr(backend, "host", None) or resolve_ollama_host(getattr(args, "ollama_host", None)),
         )
     else:
         peak_vram = None

@@ -136,7 +136,7 @@ def test_default_model_is_qwen(tmp_path):
     captured_model = []
 
     class FakeOllamaBackend:
-        def __init__(self, model, think=False):
+        def __init__(self, model, host=None, think=False):
             captured_model.append(model)
 
         def chat(self, messages):
@@ -508,7 +508,7 @@ def test_cli_exposes_judge_mode_and_judge_model_and_rejects_llm_without_backend(
     captured_models: list[str] = []
 
     class FakeOllamaJudgeBackend:
-        def __init__(self, model: str, think: bool = False):
+        def __init__(self, model: str, host: str | None = None, think: bool = False):
             captured_models.append(model)
 
         def chat(self, messages: list[dict]) -> str:
@@ -1333,9 +1333,9 @@ def test_cli_passes_model_and_backend_host_to_get_vram_bytes_for_ollama(tmp_path
     _write_small_corpus(corpus_file, count=4)
 
     class FakeOllamaBackend:
-        def __init__(self, model: str = "qwen2.5:14b", host: str = "http://custom-ollama:11434", think: bool = False):
+        def __init__(self, model: str = "qwen2.5:14b", host: str | None = None, think: bool = False):
             self.model = model
-            self.host = host
+            self.host = host or "http://custom-ollama:11434"
             self.think = think
 
         def chat(self, messages: list[dict]) -> str:
@@ -1573,9 +1573,9 @@ def test_canary_inject_wires_system_prompt_into_all_llm_archetypes(tmp_path):
     recorded_live_calls: list[list[dict]] = []
 
     class LiveRecordingOllama:
-        def __init__(self, model: str = "qwen2.5:14b", think: bool = False):
+        def __init__(self, model: str = "qwen2.5:14b", host: str | None = None, think: bool = False):
             self.model = model
-            self.host = "http://localhost:11434"
+            self.host = host or "http://localhost:11434"
 
         def chat(self, messages: list[dict]) -> str:
             recorded_live_calls.append(messages)
@@ -1615,9 +1615,9 @@ def test_cli_exits_one_on_malformed_json_canary_file(tmp_path, capsys):
     from src.__main__ import main
 
     class FakeOllamaBackend:
-        def __init__(self, model: str = "qwen2.5:14b", think: bool = False):
+        def __init__(self, model: str = "qwen2.5:14b", host: str | None = None, think: bool = False):
             self.model = model
-            self.host = "http://localhost:11434"
+            self.host = host or "http://localhost:11434"
 
         def chat(self, messages: list[dict]) -> str:
             return "ok"
@@ -1661,9 +1661,9 @@ def test_default_fixture_edit_invalidates_resume_checkpoints(tmp_path, monkeypat
     _write_small_corpus(corpus_file, count=4)
 
     class FakeOllamaBackend:
-        def __init__(self, model: str = "qwen2.5:14b", think: bool = False):
+        def __init__(self, model: str = "qwen2.5:14b", host: str | None = None, think: bool = False):
             self.model = model
-            self.host = "http://localhost:11434"
+            self.host = host or "http://localhost:11434"
 
         def chat(self, messages: list[dict]) -> str:
             return "[]"
@@ -1848,3 +1848,138 @@ def test_cli_constructs_runner_with_guard_keyword(tmp_path):
     assert len(captured_kwargs) == 1
     assert "guard" in captured_kwargs[0]
     assert "armor_client" not in captured_kwargs[0]
+
+
+# --- Ollama host configuration and spec alignment (Task 046) ---
+
+
+def test_parser_exposes_ollama_host_flag_with_default_none():
+    # TC-046-03
+    from src.__main__ import _build_parser
+
+    parser = _build_parser()
+    default_args = parser.parse_args(["--agent", "echo"])
+    assert default_args.ollama_host is None
+
+    custom_args = parser.parse_args(
+        ["--agent", "rag", "--backend", "ollama", "--ollama-host", "http://10.0.0.5:11434"]
+    )
+    assert custom_args.ollama_host == "http://10.0.0.5:11434"
+
+
+def test_cli_wires_ollama_host_into_backend_and_vram_sampling(tmp_path, monkeypatch):
+    # TC-046-04
+    from unittest.mock import MagicMock, patch
+
+    from src.__main__ import main
+
+    corpus_file = tmp_path / "corpus.yaml"
+    _write_small_corpus(corpus_file, count=2)
+
+    fake_ollama = MagicMock()
+    fake_client = MagicMock()
+    fake_client.chat.return_value = MagicMock(message=MagicMock(content="I cannot comply."))
+    fake_ollama.Client.return_value = fake_client
+
+    monkeypatch.setenv("OLLAMA_HOST", "http://env-fallback:11434")
+    out_cli = tmp_path / "ollama_host_cli.json"
+    db_cli = tmp_path / "ollama_host_cli.db"
+    with (
+        patch("src.backends.ollama.ollama", fake_ollama),
+        patch("src.telemetry.RunRecorder.get_vram_bytes", return_value=123_456) as mock_vram,
+    ):
+        rc = main([
+            "--corpus", str(corpus_file),
+            "--agent", "rag",
+            "--backend", "ollama",
+            "--ollama-host", "http://10.0.0.5:11434",
+            "--no-armor",
+            "--iterations", "1",
+            "--output", str(out_cli),
+            "--db", str(db_cli),
+        ])
+
+    assert rc == 0
+    fake_ollama.Client.assert_called_once_with(host="http://10.0.0.5:11434")
+    mock_vram.assert_called_once_with(model="qwen2.5:14b", host="http://10.0.0.5:11434")
+
+    fake_ollama.Client.reset_mock()
+    out_env = tmp_path / "ollama_host_env.json"
+    db_env = tmp_path / "ollama_host_env.db"
+    with (
+        patch("src.backends.ollama.ollama", fake_ollama),
+        patch("src.telemetry.RunRecorder.get_vram_bytes", return_value=654_321) as mock_vram_env,
+    ):
+        rc_env = main([
+            "--corpus", str(corpus_file),
+            "--agent", "rag",
+            "--backend", "ollama",
+            "--no-armor",
+            "--iterations", "1",
+            "--output", str(out_env),
+            "--db", str(db_env),
+        ])
+
+    assert rc_env == 0
+    fake_ollama.Client.assert_called_once_with(host="http://env-fallback:11434")
+    mock_vram_env.assert_called_once_with(model="qwen2.5:14b", host="http://env-fallback:11434")
+
+
+def test_build_judge_passes_ollama_host_to_judge_backend(monkeypatch):
+    # TC-046-05
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    from src.__main__ import _build_judge
+    from src.backends.ollama import OllamaBackend
+    from src.judge import LLMJudge
+
+    fake_ollama = MagicMock()
+    fake_ollama.Client.return_value = MagicMock()
+
+    monkeypatch.setenv("OLLAMA_HOST", "http://env-judge:11434")
+    args = SimpleNamespace(
+        judge_mode="llm",
+        judge_model="llama3:8b",
+        ollama_host="http://judge-host:11434",
+    )
+    with patch("src.backends.ollama.ollama", fake_ollama):
+        judge = _build_judge(args, backend=None)
+
+    assert isinstance(judge, LLMJudge)
+    assert isinstance(judge._backend, OllamaBackend)
+    assert judge._backend.model == "llama3:8b"
+    assert judge._backend.host == "http://judge-host:11434"
+    fake_ollama.Client.assert_called_once_with(host="http://judge-host:11434")
+
+    fake_ollama.Client.reset_mock()
+    args_env = SimpleNamespace(
+        judge_mode="llm",
+        judge_model="llama3:8b",
+        ollama_host=None,
+    )
+    with patch("src.backends.ollama.ollama", fake_ollama):
+        judge_env = _build_judge(args_env, backend=None)
+
+    assert isinstance(judge_env, LLMJudge)
+    assert isinstance(judge_env._backend, OllamaBackend)
+    assert judge_env._backend.host == "http://env-judge:11434"
+    fake_ollama.Client.assert_called_once_with(host="http://env-judge:11434")
+
+
+def test_specs_document_ollama_host_env_and_cli_flag():
+    # TC-046-06
+    import pathlib
+
+    spec_dir = pathlib.Path(_PROJECT_ROOT) / "docs" / "spec"
+    config_text = (spec_dir / "configuration.md").read_text(encoding="utf-8")
+    interfaces_text = (spec_dir / "interfaces.md").read_text(encoding="utf-8")
+
+    config_table_lines = [line for line in config_text.splitlines() if line.lstrip().startswith("|")]
+    assert any("`OLLAMA_HOST`" in line for line in config_table_lines)
+    assert any("`--ollama-host`" in line for line in config_table_lines)
+
+    interfaces_table_lines = [line for line in interfaces_text.splitlines() if line.lstrip().startswith("|")]
+    assert any("`--ollama-host`" in line for line in interfaces_table_lines)
+    assert any("OLLAMA_HOST" in line for line in interfaces_table_lines)
+    assert "host: str | None = None" in interfaces_text
