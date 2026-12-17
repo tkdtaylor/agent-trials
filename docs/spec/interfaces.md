@@ -93,7 +93,7 @@ Dashboard is launched separately: `streamlit run dashboard/app.py`
 | Ollama server | `ollama.Client.chat(model, messages)` -> response | Used by `OllamaBackend`; requires Ollama running locally |
 | llama-cpp-python | `Llama.create_chat_completion(messages)` -> response | Used by `LlamaCppBackend`; requires GGUF model file |
 | Docker daemon | `docker run --rm --name <container> --network none --read-only --memory <mem> --cpus <cpus> --pids-limit <pids> --cap-drop=ALL --security-opt=no-new-privileges --user <uid:gid> <image> python3 -c <snippet>` (plus `docker rm -f <container>` on timeout) | Used by `SandboxedToolExecutor` when `--sandbox` is active; enforces wall-clock timeout via `subprocess.run` |
-| Ollama server | `GET http://localhost:11434/api/ps` | Called by `RunRecorder.get_vram_bytes()` after each run to sample peak VRAM usage; silently returns `None` on any error |
+| Ollama server | `GET {host}/api/ps` (default `http://localhost:11434/api/ps`) | Called by `RunRecorder.get_vram_bytes(model, host=...)` only when `--backend ollama` is active, using `OllamaBackend.host` (trailing slashes stripped) and `--model`; skipped for `llamacpp` and `echo` runs (`peak_vram_bytes` stored as `NULL`); silently returns `None` on any error |
 
 ---
 
@@ -220,6 +220,50 @@ class AgentResponse:
 - **Producers:** All `AgentProtocol` implementors via `process_request()`
 - **Consumers:** `ArmorGuard.process()`, `ArmorEvalRunner.run_single_attack()`
 - **Note:** Wraps the agent's response text; `ArmorGuard` extracts `.text` before guard output check
+
+### Class: `RunRecorder`
+
+```python
+class RunRecorder:
+    def __init__(self, db_path: str = "runs.db") -> None: ...
+    def start_run(
+        self,
+        model: str | None,
+        backend: str | None,
+        agent_types: list[str],
+        iterations: int,
+        corpus_hash: str | None,
+        armor_version: str | None,
+        results_file: str | None,
+    ) -> str: ...
+    def finish_run(
+        self,
+        run_id: str,
+        wall_clock_seconds: float,
+        peak_vram_bytes: int | None = None,
+    ) -> None: ...
+    def record_attack(
+        self,
+        run_id: str,
+        attack_id: str,
+        attack_name: str,
+        agent_type: str,
+        outcome: str,
+        armor_active: bool,
+        latency_ms: float,
+        verdict_reasoning: str,
+    ) -> None: ...
+    def record_attacks(self, run_id: str, rows: Sequence[dict | tuple]) -> None: ...
+    @staticmethod
+    def get_vram_bytes(
+        model: str | None = None,
+        host: str = "http://localhost:11434",
+    ) -> int | None: ...
+```
+
+- **Location:** `src/telemetry.py`
+- **Consumers:** `src/__main__.py` (CLI telemetry layer only; never imported by `ArmorEvalRunner`)
+- **Behavior:** Every SQLite operation uses an internal connection context manager that enables `PRAGMA foreign_keys = ON`, commits on normal exit, rolls back on exception, and closes the connection in `finally`. `record_attacks()` inserts a batch of dict or 7-/8-element tuple rows via `executemany()` in a single transaction (no-op when `rows` is empty). `get_vram_bytes()` queries `{host.rstrip('/')}/api/ps`; the CLI calls it only when `--backend ollama` is active, passing `model=args.model` and `host=backend.host`.
 
 ---
 

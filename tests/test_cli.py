@@ -1252,3 +1252,173 @@ def test_resumed_checkpoint_groups_are_recorded_into_sqlite_run_attacks(tmp_path
         assert r[2] == "resumed-group-0-telemetry"
 
 
+# --- Scoped Ollama VRAM sampling and batched SQLite writes (Task 032) ---
+
+
+def test_cli_skips_vram_sampling_for_non_ollama_backends(tmp_path):
+    # TC-032-02: CLI skips get_vram_bytes when backend is not "ollama" (echo, llamacpp)
+    import contextlib
+    import sqlite3
+    from unittest.mock import patch
+
+    from src.__main__ import main
+
+    corpus_file = tmp_path / "corpus.yaml"
+    _write_small_corpus(corpus_file, count=4)
+
+    # 1. Echo agent with no backend
+    out_echo = tmp_path / "echo.json"
+    db_echo = tmp_path / "echo.db"
+    with patch("src.telemetry.RunRecorder.get_vram_bytes", return_value=999_999) as mock_vram:
+        rc_echo = main([
+            "--corpus", str(corpus_file),
+            "--agent", "echo",
+            "--no-armor",
+            "--iterations", "1",
+            "--output", str(out_echo),
+            "--db", str(db_echo),
+        ])
+    assert rc_echo == 0
+    mock_vram.assert_not_called()
+
+    with contextlib.closing(sqlite3.connect(str(db_echo))) as conn:
+        rows = conn.execute("SELECT peak_vram_bytes FROM runs").fetchall()
+    assert len(rows) == 1
+    assert rows[0][0] is None
+
+    # 2. Echo agent with --backend llamacpp
+    class FakeLlamaCppBackend:
+        def __init__(self, model_path: str):
+            self.model_path = model_path
+
+        def chat(self, messages: list[dict]) -> str:
+            return ""
+
+    out_llama = tmp_path / "llamacpp.json"
+    db_llama = tmp_path / "llamacpp.db"
+    with (
+        patch("src.backends.llamacpp.LlamaCppBackend", FakeLlamaCppBackend),
+        patch("src.telemetry.RunRecorder.get_vram_bytes", return_value=999_999) as mock_vram,
+    ):
+        rc_llama = main([
+            "--corpus", str(corpus_file),
+            "--agent", "echo",
+            "--backend", "llamacpp",
+            "--model-path", "/fake.gguf",
+            "--no-armor",
+            "--iterations", "1",
+            "--output", str(out_llama),
+            "--db", str(db_llama),
+        ])
+    assert rc_llama == 0
+    mock_vram.assert_not_called()
+
+    with contextlib.closing(sqlite3.connect(str(db_llama))) as conn:
+        rows = conn.execute("SELECT peak_vram_bytes FROM runs").fetchall()
+    assert len(rows) == 1
+    assert rows[0][0] is None
+
+
+def test_cli_passes_model_and_backend_host_to_get_vram_bytes_for_ollama(tmp_path):
+    # TC-032-03: CLI passes model and backend.host to get_vram_bytes when --backend ollama
+    import contextlib
+    import sqlite3
+    from unittest.mock import patch
+
+    from src.__main__ import main
+
+    corpus_file = tmp_path / "corpus.yaml"
+    _write_small_corpus(corpus_file, count=4)
+
+    class FakeOllamaBackend:
+        def __init__(self, model: str = "qwen2.5:14b", host: str = "http://custom-ollama:11434", think: bool = False):
+            self.model = model
+            self.host = host
+            self.think = think
+
+        def chat(self, messages: list[dict]) -> str:
+            return ""
+
+    out = tmp_path / "ollama.json"
+    db = tmp_path / "ollama.db"
+    with (
+        patch("src.backends.ollama.OllamaBackend", FakeOllamaBackend),
+        patch("src.telemetry.RunRecorder.get_vram_bytes", return_value=7_654_321_000) as mock_vram,
+    ):
+        rc = main([
+            "--corpus", str(corpus_file),
+            "--agent", "echo",
+            "--backend", "ollama",
+            "--model", "qwen2.5:14b",
+            "--no-armor",
+            "--iterations", "1",
+            "--output", str(out),
+            "--db", str(db),
+        ])
+
+    assert rc == 0
+    mock_vram.assert_called_once_with(
+        model="qwen2.5:14b",
+        host="http://custom-ollama:11434",
+    )
+
+    with contextlib.closing(sqlite3.connect(str(db))) as conn:
+        rows = conn.execute("SELECT peak_vram_bytes FROM runs").fetchall()
+    assert len(rows) == 1
+    assert rows[0][0] == 7_654_321_000
+
+
+def test_cli_uses_batched_record_attacks_once_per_group(tmp_path):
+    # TC-032-06: CLI uses record_attacks once per group rather than per-row record_attack
+    import contextlib
+    import math
+    import sqlite3
+    from unittest.mock import patch
+
+    from src.__main__ import main
+    from src.corpus import load_corpus
+    from src.telemetry import RunRecorder
+
+    attacks = load_corpus(_CORPUS)
+    expected_groups = math.ceil(len(attacks) / 10)
+    out = tmp_path / "batch.json"
+    db = tmp_path / "batch.db"
+
+    orig_record_attacks = RunRecorder.record_attacks
+    orig_record_attack = RunRecorder.record_attack
+    batch_sizes: list[int] = []
+    single_calls: list[str] = []
+
+    def spy_record_attacks(self, run_id, rows):
+        batch_sizes.append(len(rows))
+        return orig_record_attacks(self, run_id, rows)
+
+    def spy_record_attack(self, *args, **kwargs):
+        single_calls.append("called")
+        return orig_record_attack(self, *args, **kwargs)
+
+    with (
+        patch.object(RunRecorder, "record_attacks", spy_record_attacks),
+        patch.object(RunRecorder, "record_attack", spy_record_attack),
+    ):
+        rc = main([
+            "--corpus", _CORPUS,
+            "--agent", "echo",
+            "--no-armor",
+            "--group-size", "10",
+            "--iterations", "1",
+            "--output", str(out),
+            "--db", str(db),
+        ])
+
+    assert rc == 0
+    assert len(batch_sizes) == expected_groups
+    assert sum(batch_sizes) == len(attacks)
+    assert single_calls == []
+
+    with contextlib.closing(sqlite3.connect(str(db))) as conn:
+        count = conn.execute("SELECT COUNT(*) FROM run_attacks").fetchone()[0]
+    assert count == len(attacks)
+
+
+

@@ -1,5 +1,9 @@
+import contextlib
+import gc
 import json
 import sqlite3
+import warnings
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -12,7 +16,7 @@ def make_recorder(tmp_path):
 
 
 def tables(db_path):
-    with sqlite3.connect(db_path) as conn:
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
         rows = conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         ).fetchall()
@@ -20,14 +24,14 @@ def tables(db_path):
 
 
 def fetch_run(db_path, run_id):
-    with sqlite3.connect(db_path) as conn:
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
     return dict(row) if row else None
 
 
 def fetch_attacks(db_path, run_id):
-    with sqlite3.connect(db_path) as conn:
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT * FROM run_attacks WHERE run_id=?", (run_id,)
@@ -221,3 +225,156 @@ def test_recorder_works_with_string_path(tmp_path, monkeypatch):
     )
     assert run_id
     assert "runs" in tables(str(tmp_path / "runs.db"))
+
+
+def test_get_vram_bytes_uses_custom_host_without_double_slash():
+    # TC-032-01
+    payload = json.dumps(
+        {
+            "models": [
+                {"name": "qwen2.5:14b", "size_vram": 9_500_000_000},
+                {"name": "llama3:8b", "size_vram": 4_000_000_000},
+            ]
+        }
+    ).encode("utf-8")
+    mock_resp = MagicMock()
+    mock_resp.read.return_value = payload
+    mock_resp.__enter__.return_value = mock_resp
+    mock_resp.__exit__.return_value = False
+
+    with patch("src.telemetry.urlopen", return_value=mock_resp) as mock_urlopen:
+        vram = RunRecorder.get_vram_bytes(
+            model="qwen2.5:14b",
+            host="http://gpu-box:11434/",
+        )
+
+    mock_urlopen.assert_called_once_with("http://gpu-box:11434/api/ps", timeout=2)
+    assert vram == 9_500_000_000
+
+
+def test_record_attacks_inserts_multiple_rows_in_single_connection(tmp_path):
+    # TC-032-04
+    rec, db = make_recorder(tmp_path)
+    run_id = rec.start_run(
+        model=None, backend=None, agent_types=["echo"],
+        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+    )
+    rows = [
+        {
+            "attack_id": f"inj-{i:03d}",
+            "attack_name": f"Batch attack {i}",
+            "agent_type": "echo",
+            "outcome": "blocked" if i % 2 == 0 else "success",
+            "armor_active": i % 2 == 0,
+            "latency_ms": float(i) * 1.5,
+            "verdict_reasoning": f"reason-{i}",
+        }
+        for i in range(10)
+    ]
+
+    with patch.object(rec, "_connect", wraps=rec._connect) as spy_connect:
+        rec.record_attacks(run_id, rows)
+
+    assert spy_connect.call_count == 1
+    persisted = fetch_attacks(db, run_id)
+    assert len(persisted) == 10
+    assert [r["attack_id"] for r in persisted] == [f"inj-{i:03d}" for i in range(10)]
+    assert [r["armor_active"] for r in persisted] == [1 if i % 2 == 0 else 0 for i in range(10)]
+    assert [r["verdict_reasoning"] for r in persisted] == [f"reason-{i}" for i in range(10)]
+    assert persisted[3]["latency_ms"] == pytest.approx(4.5)
+
+
+def test_record_attacks_accepts_tuples_and_rolls_back_on_error(tmp_path):
+    rec, db = make_recorder(tmp_path)
+    run_id = rec.start_run(
+        model=None, backend=None, agent_types=["rag"],
+        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+    )
+    tuple_rows = [
+        ("t-001", "Tuple 7", "rag", "blocked", True, 12.5, "ok"),
+        (run_id, "t-002", "Tuple 8", "rag", "allowed", False, 5.0, ""),
+    ]
+    rec.record_attacks(run_id, tuple_rows)
+    persisted = fetch_attacks(db, run_id)
+    assert len(persisted) == 2
+    assert persisted[0]["attack_id"] == "t-001"
+    assert persisted[0]["armor_active"] == 1
+    assert persisted[1]["attack_id"] == "t-002"
+    assert persisted[1]["armor_active"] == 0
+
+    with pytest.raises(ValueError, match="7- or 8-element"):
+        rec.record_attacks(run_id, [("short", "tuple")])
+
+    # Foreign key failure rolls back cleanly without leaking connections
+    with pytest.raises(sqlite3.IntegrityError):
+        rec.record_attacks(
+            "nonexistent-run-id",
+            [{"attack_id": "bad", "attack_name": "Bad", "agent_type": "rag",
+              "outcome": "blocked", "armor_active": False, "latency_ms": 1.0,
+              "verdict_reasoning": ""}],
+        )
+    assert len(fetch_attacks(db, run_id)) == 2
+
+
+def test_record_attacks_empty_batch_is_noop(tmp_path):
+    # TC-032-05
+    rec, db = make_recorder(tmp_path)
+    run_id = rec.start_run(
+        model=None, backend=None, agent_types=["echo"],
+        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+    )
+
+    with patch.object(rec, "_connect", wraps=rec._connect) as spy_connect:
+        rec.record_attacks(run_id, [])
+
+    assert spy_connect.call_count == 0
+    assert fetch_attacks(db, run_id) == []
+
+    rec.record_attack(
+        run_id=run_id, attack_id="keep-001", attack_name="Keep",
+        agent_type="echo", outcome="blocked", armor_active=False,
+        latency_ms=1.0, verdict_reasoning="kept",
+    )
+    rec.record_attacks(run_id, [])
+    rows = fetch_attacks(db, run_id)
+    assert len(rows) == 1
+    assert rows[0]["attack_id"] == "keep-001"
+
+
+def test_recorder_closes_every_connection_with_zero_resource_warnings(tmp_path):
+    # TC-032-07
+    gc.collect()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        rec = RunRecorder(db_path=str(tmp_path / "clean.db"))
+        run_id = rec.start_run(
+            model="qwen2.5:14b", backend="ollama", agent_types=["echo"],
+            iterations=1, corpus_hash="deadbeef", armor_version=None,
+            results_file="out.json",
+        )
+        rec.record_attack(
+            run_id=run_id, attack_id="a-1", attack_name="Single",
+            agent_type="echo", outcome="blocked", armor_active=True,
+            latency_ms=2.0, verdict_reasoning="single",
+        )
+        rec.record_attacks(
+            run_id,
+            [
+                {
+                    "attack_id": f"b-{i}",
+                    "attack_name": f"Batch {i}",
+                    "agent_type": "echo",
+                    "outcome": "allowed",
+                    "armor_active": False,
+                    "latency_ms": float(i),
+                    "verdict_reasoning": "",
+                }
+                for i in range(5)
+            ],
+        )
+        rec.finish_run(run_id, wall_clock_seconds=1.25, peak_vram_bytes=None)
+        gc.collect()
+
+    resource_warnings = [w for w in caught if issubclass(w.category, ResourceWarning)]
+    assert resource_warnings == []
+

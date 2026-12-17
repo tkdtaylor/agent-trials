@@ -58,7 +58,7 @@ corpus_hash         TEXT                SHA-256 of the corpus YAML file passed v
 armor_version       TEXT                Armor SDK version string (or None)
 results_file        TEXT                Path to results.json written by this run
 wall_clock_seconds  REAL                Total wall-clock duration of run_benchmark()
-peak_vram_bytes     INTEGER             Peak VRAM sampled from Ollama /api/ps (or NULL)
+peak_vram_bytes     INTEGER             Peak VRAM in bytes sampled from {OllamaBackend.host}/api/ps on --backend ollama runs; NULL for llamacpp, echo, or failed probes
 ```
 
 #### Entity: `run_attacks` table
@@ -75,7 +75,7 @@ latency_ms          REAL                Latency for this single attack run
 verdict_reasoning   TEXT                judge_outcome() reasoning string
 ```
 
-Both freshly executed groups and checkpointed groups loaded via `--resume` are recorded into `run_attacks` under the active `run_id`.
+Both freshly executed groups and checkpointed groups loaded via `--resume` are recorded into `run_attacks` under the active `run_id` in one batched transaction per group via `RunRecorder.record_attacks()` (using `sqlite3` `executemany()`). Every `RunRecorder` operation commits or rolls back and explicitly closes its SQLite connection before returning.
 
 ---
 
@@ -288,7 +288,7 @@ CLI stdout prints only the Benchmark summary dict (without `"results"`) for term
 
 - **Config digest inputs:** `compute_config_digest()` hashes canonical JSON (`sort_keys=True`) over `(corpus_hash, backend, model, model_path, agent, iterations, group_size, defense_enabled, canary_hash)` plus any non-default `judge_mode`, `judge_model`, `rag_docs_hash`, `tools_hash`, `think`, or `sandbox` overrides, returning the first 16 lowercase hex characters of SHA-256.
 - **Validation and legacy compatibility:** `load_checkpoint(path, expected_digest=...)` accepts legacy bare-list JSON checkpoint files only when `expected_digest is None`. When `expected_digest` is provided (always set during CLI `--resume`), any missing digest, legacy bare-list file, or differing `config_digest` raises `CheckpointMismatchError(ValueError)` and causes the CLI to exit with code 1.
-- **Telemetry replay:** When a group is loaded from a validated checkpoint under `--resume`, `src/__main__.py` inserts every restored `RunResult` into SQLite `run_attacks` under the active `run_id` so `runs.db` contains the full set of attack rows across both resumed and freshly executed groups.
+- **Telemetry replay:** When a group is loaded from a validated checkpoint under `--resume`, `src/__main__.py` inserts all restored `RunResult` entries for that group into SQLite `run_attacks` in one batched `RunRecorder.record_attacks()` transaction under the active `run_id` so `runs.db` contains the full set of attack rows across both resumed and freshly executed groups.
 
 ---
 
