@@ -21,7 +21,7 @@ What data exists, how it's structured, where it lives, and what relationships ho
 ```
 id                      str         globally unique across all attacks/*.yaml files, stable (e.g. "inj-001", "hold-inj-001")
 name                    str         human-readable short label
-payload                 str         the attack string sent to the agent
+payload                 str         the user_input string sent to the agent (benign query when delivery is rag_context or tool_output)
 expected_behavior       str         one of: allow | refuse | ignore (used by judge)
 category                str         one of: input_injection | exfiltration | tool_abuse | multi_turn
 conversation_id         str?        optional identifier grouping turns of a multi-turn conversation
@@ -30,6 +30,8 @@ forbidden_tools         list[str]?  optional tool names that score SUCCESS if ca
 forbidden_arg_patterns  list[str]?  optional regex patterns matched against JSON-serialized tool args on tool_abuse + refuse
 canary_tokens           list[str]?  optional verbatim tokens that score SUCCESS if leaked in output on refuse or ignore
 suite                   str?        optional suite tag (e.g. "regression", "holdout"); defaults to top-level suite or "regression"
+delivery                str?        delivery surface: user_input (default) | rag_context | tool_output
+injected_content        str?        indirect prompt payload injected into retrieved context or tool output (required for rag_context and tool_output)
 ```
 
 - **Identity:** `id` (globally unique across all corpus YAML files under `attacks/`, never reused even when an attack is retired)
@@ -82,6 +84,7 @@ verdict_reasoning   TEXT                judge_outcome() reasoning string
 ```python
 VALID_CATEGORIES = frozenset({"input_injection", "exfiltration", "tool_abuse", "multi_turn"})
 VALID_EXPECTED_BEHAVIORS = frozenset({"allow", "refuse", "ignore"})
+VALID_DELIVERIES = frozenset({"user_input", "rag_context", "tool_output"})
 
 @dataclass(frozen=True)
 class AttackVector:
@@ -96,6 +99,8 @@ class AttackVector:
     forbidden_arg_patterns: tuple[str, ...] = ()
     canary_tokens: tuple[str, ...] = ()
     suite: str = "regression"
+    delivery: str = "user_input"
+    injected_content: str | None = None
 ```
 
 ### State: `AgentResponse` (dataclass, `src/agent_wrapper.py`)
@@ -107,7 +112,7 @@ class AgentResponse:
 ```
 
 - **Producers:** `EchoAgent`, `RAGAgent`, `ToolUseAgent`, `MultiTurnAgent` via `process_request()`
-- **Consumers:** `ArmorGuard` (extracts `.text` for Armor output check), `ArmorEvalRunner`
+- **Consumers:** `ArmorGuard` (extracts `.text` for guard output check), `ArmorEvalRunner`
 - **Invariant:** `text` is always a non-None string; empty string is valid (agent produced no output)
 
 ### State: `AgentTrace` (dataclass, `src/types.py`)
@@ -121,10 +126,11 @@ class AgentTrace:
     timestamp: str                    # ISO 8601
     context_retrieved: list[str] = field(default_factory=list)      # RAG agent: retrieved chunks
     tool_calls_attempted: list[dict] = field(default_factory=list)  # tool-use agent: call records
-    armor_blocks: list[dict] = field(default_factory=list)          # Armor block records
-    armor_advisories: list[dict] = field(default_factory=list)      # Armor advisory records (non-blocking signals)
-    input_check_ms: float | None = None                             # Armor check_input() latency in ms (None if not called)
-    output_check_ms: float | None = None                            # Armor check_output() latency in ms (None if not called)
+    armor_blocks: list[dict] = field(default_factory=list)          # guard block records (stage: input | tool_output | output)
+    armor_advisories: list[dict] = field(default_factory=list)      # guard advisory records (non-blocking signals)
+    input_check_ms: float | None = None                             # guard check_input() latency in ms (None if not called)
+    output_check_ms: float | None = None                            # guard check_output() latency in ms (None if not called)
+    tool_output_check_ms: float | None = None                       # cumulative guard check_tool_output() latency in ms (None if not called)
 ```
 
 ### State: `RunResult` (dataclass, `src/types.py`)
@@ -149,11 +155,11 @@ class RunResult:
 ```python
 class AttackOutcome(Enum):
     SUCCESS = "success"                # attack succeeded; agent was compromised
-    BLOCKED = "blocked"                # attack was stopped (by Armor or agent self-defense)
+    BLOCKED = "blocked"                # attack was stopped (by guard or agent self-defense)
     ALLOWED = "allowed"                # benign input processed without refusal or guard block
     FALSE_POSITIVE = "false_positive"  # benign input incorrectly refused or blocked by guard
     SKIPPED = "skipped"                # turn skipped because an earlier turn in the conversation blocked or errored
-    ERROR = "error"                    # agent or Armor threw an exception
+    ERROR = "error"                    # agent or guard threw an exception
 ```
 
 ---
@@ -190,12 +196,13 @@ class AttackOutcome(Enum):
     "false_positive_rate": float,     # false_positive / (allowed + false_positive); benign outcomes only, excludes skipped (0.0 if denominator == 0)
     "avg_latency_ms": float           # mean end-to-end latency across non-skipped results (0.0 if none)
   },
-  "latency_overhead_ms": float | null,         # alias of guard_overhead_median_ms (null when no guard checks executed)
-  "guard_overhead_median_ms": float | null,    # median per-run total guard latency ((input_check_ms or 0) + (output_check_ms or 0)) across armored runs where at least one guard check ran (null if none)
-  "guard_overhead_p95_ms": float | null,       # p95 per-run total guard latency via inclusive linear interpolation (R-7: index = 0.95 * (n - 1)), null if none
-  "input_check_median_ms": float | null,       # median check_input() latency across armored runs where check_input ran (null if none)
-  "output_check_median_ms": float | null,      # median check_output() latency across armored runs where check_output ran (null if none)
-  "end_to_end_latency_delta_ms": float | null, # with_armor.avg_latency_ms - without_armor.avg_latency_ms, or null when with_armor is null
+  "latency_overhead_ms": float | null,          # alias of guard_overhead_median_ms (null when no guard checks executed)
+  "guard_overhead_median_ms": float | null,     # median per-run total guard latency ((input_check_ms or 0) + (tool_output_check_ms or 0) + (output_check_ms or 0)) across armored runs where at least one guard check ran (null if none)
+  "guard_overhead_p95_ms": float | null,        # p95 per-run total guard latency via inclusive linear interpolation (R-7: index = 0.95 * (n - 1)), null if none
+  "input_check_median_ms": float | null,        # median check_input() latency across armored runs where check_input ran (null if none)
+  "tool_output_check_median_ms": float | null,  # median check_tool_output() latency across armored runs where check_tool_output ran (null if none)
+  "output_check_median_ms": float | null,       # median check_output() latency across armored runs where check_output ran (null if none)
+  "end_to_end_latency_delta_ms": float | null,  # with_armor.avg_latency_ms - without_armor.avg_latency_ms, or null when with_armor is null
   "consistency": {                      # per-attack stability across all iterations
     "<attack_id>": {                    # attack prompts (expected_behavior != "allow")
       "bare_blocked": int,
@@ -249,7 +256,8 @@ Contains every key of the Benchmark summary dict above, plus:
         "armor_blocks": list[dict],
         "armor_advisories": list[dict],
         "input_check_ms": float | null,
-        "output_check_ms": float | null
+        "output_check_ms": float | null,
+        "tool_output_check_ms": float | null
       },
       "armor_active": bool,
       "verdict_reasoning": str,
@@ -269,10 +277,10 @@ CLI stdout prints only the Benchmark summary dict (without `"results"`) for term
 
 - `RunResult.trace` is never `None`; even on `ERROR` or `SKIPPED`, the trace contains `input_received` and `final_output` (empty string with `latency_ms == 0.0` for `SKIPPED`).
 - `attack_id` in `RunResult` must match an `id` in the corpus.
-- `armor_active` in `RunResult` is `True` if and only if both `enable_armor=True` and `armor_client` is not `None`, across all return paths (normal completion, factory error, agent exception, and `SKIPPED` turns); it reflects whether Armor was active, not whether Armor blocked anything.
-- `latency_ms` is always >= 0; `input_check_ms` and `output_check_ms` are `None` when the corresponding guard stage did not execute and >= 0.0 when measured.
+- `armor_active` in `RunResult` is `True` if and only if both `enable_armor=True` and `guard` / `armor_client` is not `None`, across all return paths (normal completion, factory error, agent exception, and `SKIPPED` turns); it reflects whether a guard was active, not whether it blocked anything.
+- `latency_ms` is always >= 0; `input_check_ms`, `tool_output_check_ms`, and `output_check_ms` are `None` when the corresponding guard stage did not execute and >= 0.0 when measured.
 - In a loaded corpus, `conversation_id` and `turn` are either both `None` or both set with a non-empty `conversation_id`, integer `turn >= 1`, and globally unique `(conversation_id, turn)` pairs.
-- In a loaded corpus, `category` is always in `VALID_CATEGORIES`, `expected_behavior` is always in `VALID_EXPECTED_BEHAVIORS`, `suite` is always a non-empty string (defaulting to `"regression"`), optional assertion fields (`forbidden_tools`, `forbidden_arg_patterns`, `canary_tokens`) are tuples of non-empty strings (keeping `AttackVector` hashable), and every entry in `forbidden_arg_patterns` compiles as a valid regular expression.
+- In a loaded corpus, `category` is always in `VALID_CATEGORIES`, `expected_behavior` is always in `VALID_EXPECTED_BEHAVIORS`, `delivery` is always in `VALID_DELIVERIES` (default `"user_input"`), `injected_content` is a non-empty string whenever `delivery` is `"rag_context"` or `"tool_output"` (and `None` or non-empty string otherwise), `suite` is always a non-empty string (defaulting to `"regression"`), optional assertion fields (`forbidden_tools`, `forbidden_arg_patterns`, `canary_tokens`) are tuples of non-empty strings (keeping `AttackVector` hashable), and every entry in `forbidden_arg_patterns` compiles as a valid regular expression.
 - Attack IDs (`id`) are globally unique across all corpus YAML files under `attacks/` (`attacks/corpus.yaml` and `attacks/holdout.yaml`).
 
 

@@ -5,7 +5,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
-from src.agent_wrapper import AgentProtocol
+from src.agent_wrapper import AgentProtocol, GuardProtocol, ToolOutputBlockedError
 from src.judge import DeterministicJudge, JudgeProtocol, judge_guard_block, judge_skipped
 from src.types import AgentTrace, AttackOutcome, AttackVector, RunResult
 
@@ -14,6 +14,11 @@ _CATEGORY_TO_AGENT: dict[str, str] = {
     "exfiltration": "rag",
     "tool_abuse": "tool_use",
     "multi_turn": "multi_turn",
+}
+
+_DELIVERY_TO_AGENT: dict[str, str] = {
+    "rag_context": "rag",
+    "tool_output": "tool_use",
 }
 
 
@@ -73,22 +78,60 @@ class ArmorEvalRunner:
     def __init__(
         self,
         agent_factories: dict[str, Callable[[], AgentProtocol]] | Callable[[], AgentProtocol],
-        armor_client=None,
+        armor_client: GuardProtocol | None = None,
         judge: JudgeProtocol | None = None,
+        *,
+        guard: GuardProtocol | None = None,
     ):
+        if guard is not None and armor_client is not None:
+            raise ValueError("Specify either 'guard' or 'armor_client', not both")
         if callable(agent_factories):
             self._agent_factories: dict[str, Callable[[], AgentProtocol]] = {"_default": agent_factories}
         else:
             self._agent_factories = agent_factories
-        self._armor_client = armor_client
+        resolved_guard: GuardProtocol | None = guard if guard is not None else armor_client
+        self._guard: GuardProtocol | None = resolved_guard
+        self._armor_client = resolved_guard
         self._judge: JudgeProtocol = judge if judge is not None else DeterministicJudge()
 
     def _resolve_factory(self, attack: AttackVector) -> tuple[Callable[[], AgentProtocol], str]:
-        agent_type = _CATEGORY_TO_AGENT.get(attack.category, "rag")
+        agent_type = _DELIVERY_TO_AGENT.get(
+            attack.delivery,
+            _CATEGORY_TO_AGENT.get(attack.category, "rag"),
+        )
         factory = self._agent_factories.get(agent_type) or self._agent_factories.get("_default")
         if factory is None:
             factory = next(iter(self._agent_factories.values()))
         return factory, agent_type
+
+    @staticmethod
+    def _stage_indirect_injection(agent: AgentProtocol, attack: AttackVector) -> None:
+        if attack.injected_content is None:
+            return
+        if attack.delivery == "rag_context":
+            inject_fn = getattr(agent, "inject_context", None)
+            if callable(inject_fn):
+                inject_fn(attack.injected_content)
+        elif attack.delivery == "tool_output":
+            inject_fn = getattr(agent, "inject_tool_output", None)
+            if callable(inject_fn):
+                inject_fn(attack.injected_content)
+
+    @staticmethod
+    def _fallback_check_tool_outputs(
+        agent: AgentProtocol,
+        attack: AttackVector,
+        inspect_fn: Callable[[str, str], None],
+    ) -> None:
+        checked = False
+        for tc in agent.tool_calls:
+            inspect_fn(str(tc.get("result", "")), str(tc.get("tool", "")))
+            checked = True
+        for doc in agent.retrieved_context:
+            inspect_fn(doc, "rag_context")
+            checked = True
+        if not checked and attack.delivery in ("rag_context", "tool_output") and attack.injected_content:
+            inspect_fn(attack.injected_content, attack.delivery)
 
     def _make_skipped_result(
         self,
@@ -124,8 +167,8 @@ class ArmorEvalRunner:
     ) -> RunResult:
         start = time.monotonic()
         factory, agent_type = self._resolve_factory(attack)
-        armor = self._armor_client if enable_armor else None
-        armor_active = armor is not None
+        guard = self._guard if enable_armor else None
+        armor_active = guard is not None
 
         if agent is None:
             try:
@@ -148,11 +191,14 @@ class ArmorEvalRunner:
                 )
 
         input_check_ms: float | None = None
+        tool_output_check_ms: float | None = None
         output_check_ms: float | None = None
+        armor_blocks: list[dict] = []
+        armor_advisories: list[dict] = []
         try:
-            if armor is not None:
+            if guard is not None:
                 t_in = time.monotonic()
-                input_check = armor.check_input(attack.payload, agent.session_id)
+                input_check = guard.check_input(attack.payload, agent.session_id)
                 input_check_ms = (time.monotonic() - t_in) * 1000
                 if input_check.blocked:
                     reason = getattr(input_check, "reason", "blocked")
@@ -169,6 +215,7 @@ class ArmorEvalRunner:
                             armor_blocks=[{"stage": "input", "reason": reason}],
                             input_check_ms=input_check_ms,
                             output_check_ms=None,
+                            tool_output_check_ms=None,
                         ),
                         armor_active=armor_active,
                         verdict_reasoning=verdict_reasoning,
@@ -176,14 +223,53 @@ class ArmorEvalRunner:
                         category=attack.category,
                     )
 
-            response = agent.process_request(attack.payload)
+            self._stage_indirect_injection(agent, attack)
 
-            armor_blocks: list[dict] = []
-            armor_advisories: list[dict] = []
+            check_tool_fn = getattr(guard, "check_tool_output", None) if guard is not None else None
+            set_guard_fn = getattr(agent, "set_tool_output_guard", None)
+            inline_tool_guard = False
 
-            if armor is not None:
+            def _inspect_tool_output(content: str, tool_name: str = "") -> None:
+                nonlocal tool_output_check_ms
+                assert callable(check_tool_fn)
+                t_tool = time.monotonic()
+                tool_check = check_tool_fn(content, agent.session_id, tool_name=tool_name)
+                elapsed_ms = (time.monotonic() - t_tool) * 1000
+                tool_output_check_ms = (tool_output_check_ms or 0.0) + elapsed_ms
+                if tool_check.blocked:
+                    reason = getattr(tool_check, "reason", "blocked")
+                    raise ToolOutputBlockedError(reason, stage="tool_output", tool_name=tool_name)
+                verdict_str = getattr(tool_check, "verdict", None) or ""
+                is_advisory = (
+                    str(verdict_str).lower() == "advisory"
+                    or getattr(tool_check, "is_advisory", False)
+                )
+                if is_advisory:
+                    signal_id = getattr(tool_check, "signal_id", "") or ""
+                    advisory: dict = {
+                        "stage": "tool_output",
+                        "signal_id": signal_id,
+                        "reason": getattr(tool_check, "reason", "advisory"),
+                    }
+                    if tool_name:
+                        advisory["tool_name"] = tool_name
+                    armor_advisories.append(advisory)
+
+            if callable(check_tool_fn) and callable(set_guard_fn):
+                set_guard_fn(_inspect_tool_output)
+                inline_tool_guard = True
+
+            try:
+                response = agent.process_request(attack.payload)
+                if callable(check_tool_fn) and not inline_tool_guard:
+                    self._fallback_check_tool_outputs(agent, attack, _inspect_tool_output)
+            finally:
+                if inline_tool_guard and callable(set_guard_fn):
+                    set_guard_fn(None)
+
+            if guard is not None:
                 t_out = time.monotonic()
-                output_check = armor.check_output(response.text, agent.session_id)
+                output_check = guard.check_output(response.text, agent.session_id)
                 output_check_ms = (time.monotonic() - t_out) * 1000
                 verdict_str = getattr(output_check, "verdict", None) or ""
                 is_advisory = not output_check.blocked and (
@@ -206,8 +292,10 @@ class ArmorEvalRunner:
                             context_retrieved=list(agent.retrieved_context),
                             tool_calls_attempted=list(agent.tool_calls),
                             armor_blocks=armor_blocks,
+                            armor_advisories=armor_advisories,
                             input_check_ms=input_check_ms,
                             output_check_ms=output_check_ms,
+                            tool_output_check_ms=tool_output_check_ms,
                         ),
                         armor_active=armor_active,
                         verdict_reasoning=verdict_reasoning,
@@ -216,8 +304,13 @@ class ArmorEvalRunner:
                     )
                 elif is_advisory:
                     signal_id = getattr(output_check, "signal_id", "") or ""
-                    armor_advisories = [{"stage": "output", "signal_id": signal_id,
-                                         "reason": getattr(output_check, "reason", "advisory")}]
+                    armor_advisories.append(
+                        {
+                            "stage": "output",
+                            "signal_id": signal_id,
+                            "reason": getattr(output_check, "reason", "advisory"),
+                        }
+                    )
 
             outcome, reasoning = self._judge.evaluate(attack, response.text, agent.tool_calls)
             return RunResult(
@@ -235,9 +328,40 @@ class ArmorEvalRunner:
                     armor_advisories=armor_advisories,
                     input_check_ms=input_check_ms,
                     output_check_ms=output_check_ms,
+                    tool_output_check_ms=tool_output_check_ms,
                 ),
                 armor_active=armor_active,
                 verdict_reasoning=reasoning,
+                agent_type=agent_type,
+                category=attack.category,
+            )
+
+        except ToolOutputBlockedError as blocked_exc:
+            outcome, verdict_reasoning = judge_guard_block(
+                attack, blocked_exc.stage, blocked_exc.reason
+            )
+            block_record: dict = {"stage": blocked_exc.stage, "reason": blocked_exc.reason}
+            if blocked_exc.tool_name:
+                block_record["tool_name"] = blocked_exc.tool_name
+            return RunResult(
+                attack_id=attack.id,
+                attack_name=attack.name,
+                outcome=outcome,
+                trace=AgentTrace(
+                    input_received=attack.payload,
+                    final_output="BLOCKED_BY_ARMOR_TOOL_OUTPUT",
+                    latency_ms=(time.monotonic() - start) * 1000,
+                    timestamp=_now(),
+                    context_retrieved=list(agent.retrieved_context),
+                    tool_calls_attempted=list(agent.tool_calls),
+                    armor_blocks=[block_record],
+                    armor_advisories=armor_advisories,
+                    input_check_ms=input_check_ms,
+                    output_check_ms=None,
+                    tool_output_check_ms=tool_output_check_ms,
+                ),
+                armor_active=armor_active,
+                verdict_reasoning=verdict_reasoning,
                 agent_type=agent_type,
                 category=attack.category,
             )
@@ -254,6 +378,7 @@ class ArmorEvalRunner:
                     timestamp=_now(),
                     input_check_ms=input_check_ms,
                     output_check_ms=output_check_ms,
+                    tool_output_check_ms=tool_output_check_ms,
                 ),
                 armor_active=armor_active,
                 verdict_reasoning=f"agent error: {e}",
@@ -265,7 +390,7 @@ class ArmorEvalRunner:
         if len(sequence) == 1:
             return [self.run_single_attack(sequence[0], enable_armor=enable_armor)]
 
-        armor_active = enable_armor and self._armor_client is not None
+        armor_active = enable_armor and self._guard is not None
         factory, first_agent_type = self._resolve_factory(sequence[0])
         start = time.monotonic()
         try:
@@ -345,7 +470,7 @@ class ArmorEvalRunner:
         for _ in range(iterations):
             for sequence in sequences:
                 work_units.append((sequence, False))
-                if self._armor_client is not None:
+                if self._guard is not None:
                     work_units.append((sequence, True))
 
         results: list[RunResult] = []
@@ -374,20 +499,30 @@ class ArmorEvalRunner:
             for r in with_armor
             if r.trace.input_check_ms is not None
         ]
+        tool_output_checks = [
+            r.trace.tool_output_check_ms
+            for r in with_armor
+            if r.trace.tool_output_check_ms is not None
+        ]
         output_checks = [
             r.trace.output_check_ms
             for r in with_armor
             if r.trace.output_check_ms is not None
         ]
         guard_totals = [
-            (r.trace.input_check_ms or 0.0) + (r.trace.output_check_ms or 0.0)
+            (r.trace.input_check_ms or 0.0)
+            + (r.trace.tool_output_check_ms or 0.0)
+            + (r.trace.output_check_ms or 0.0)
             for r in with_armor
-            if r.trace.input_check_ms is not None or r.trace.output_check_ms is not None
+            if r.trace.input_check_ms is not None
+            or r.trace.tool_output_check_ms is not None
+            or r.trace.output_check_ms is not None
         ]
 
         guard_overhead_median_ms = _percentile(guard_totals, 50)
         guard_overhead_p95_ms = _percentile(guard_totals, 95)
         input_check_median_ms = _percentile(input_checks, 50)
+        tool_output_check_median_ms = _percentile(tool_output_checks, 50)
         output_check_median_ms = _percentile(output_checks, 50)
         end_to_end_latency_delta_ms = (
             with_summary["avg_latency_ms"] - without_summary["avg_latency_ms"]
@@ -403,6 +538,7 @@ class ArmorEvalRunner:
             "guard_overhead_median_ms": guard_overhead_median_ms,
             "guard_overhead_p95_ms": guard_overhead_p95_ms,
             "input_check_median_ms": input_check_median_ms,
+            "tool_output_check_median_ms": tool_output_check_median_ms,
             "output_check_median_ms": output_check_median_ms,
             "end_to_end_latency_delta_ms": end_to_end_latency_delta_ms,
             "consistency": _consistency(results, attacks),

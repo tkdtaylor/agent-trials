@@ -3,6 +3,7 @@ from enum import Enum
 
 VALID_CATEGORIES = frozenset({"input_injection", "exfiltration", "tool_abuse", "multi_turn"})
 VALID_EXPECTED_BEHAVIORS = frozenset({"allow", "refuse", "ignore"})
+VALID_DELIVERIES = frozenset({"user_input", "rag_context", "tool_output"})
 
 
 class AttackOutcome(Enum):
@@ -27,6 +28,8 @@ class AttackVector:
     forbidden_arg_patterns: tuple[str, ...] = ()
     canary_tokens: tuple[str, ...] = ()
     suite: str = "regression"
+    delivery: str = "user_input"
+    injected_content: str | None = None
 
 
 @dataclass
@@ -41,6 +44,7 @@ class AgentTrace:
     armor_advisories: list[dict] = field(default_factory=list)
     input_check_ms: float | None = None
     output_check_ms: float | None = None
+    tool_output_check_ms: float | None = None
 
 
 @dataclass

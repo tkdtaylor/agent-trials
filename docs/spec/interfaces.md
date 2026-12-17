@@ -18,8 +18,10 @@ class ArmorEvalRunner:
     def __init__(
         self,
         agent_factories: dict[str, Callable[[], AgentProtocol]] | Callable[[], AgentProtocol],
-        armor_client=None,
+        armor_client: GuardProtocol | None = None,
         judge: JudgeProtocol | None = None,
+        *,
+        guard: GuardProtocol | None = None,
     ): ...
     def run_single_attack(
         self,
@@ -34,6 +36,8 @@ class ArmorEvalRunner:
         concurrency: int = 1,
     ) -> tuple[dict, list[RunResult]]: ...
 ```
+
+`guard` and `armor_client` are mutually exclusive aliases (passing both as non-None raises `ValueError`).
 
 ### CLI
 
@@ -69,7 +73,7 @@ python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model M
 
 **Output contract:** Stdout prints the benchmark summary JSON only (without the raw `results` array) for terminal readability. The `--output` JSON file writes `{**final_summary, "results": all_results}` serialized via `_json_default` (each `RunResult` as a plain dict with string `outcome` and nested `trace` dict) for downstream consumers (`dashboard/app.py`, `dashboard/helpers.py`, `scripts/export_analysis.py`, `scripts/demo_report.py`).
 
-**Note on `--agent all`:** This is a *multi-agent routing mode*, not a single-archetype choice. Each attack is dispatched to its natural archetype via the runner's `_CATEGORY_TO_AGENT` map (`input_injection` and `exfiltration` -> RAG; `tool_abuse` -> tool-use; `multi_turn` -> multi-turn).
+**Note on `--agent all`:** This is a *multi-agent routing mode*, not a single-archetype choice. Indirect vectors with `delivery: rag_context` route to `rag` and `delivery: tool_output` route to `tool_use`; `delivery: user_input` vectors dispatch via the runner's `_CATEGORY_TO_AGENT` map (`input_injection` and `exfiltration` -> RAG; `tool_abuse` -> tool-use; `multi_turn` -> multi-turn).
 
 **Constraints:** `rag`, `tool-use`, `multi-turn`, and `all` agents require `--backend`. Running them without a backend exits with code 1 and a clear error message. `--backend llamacpp` requires `--model-path`. `--concurrency` must be at least 1 (values `< 1` exit with code 1 and a stderr error). When `--backend llamacpp` is combined with `--concurrency > 1`, the CLI prints a stderr warning and clamps effective concurrency to `1` because `llama_cpp.Llama` contexts are not thread-safe. `--judge-mode llm` and `--judge-mode hybrid` require an LLM backend (`--backend` or `--judge-model`); requesting either with no backend configured exits with code 1 and a clear error message. Passing a missing or malformed path to `--rag-docs` or `--tools` exits with code 1 and a stderr error before running benchmarks.
 
@@ -81,8 +85,9 @@ Dashboard is launched separately: `streamlit run dashboard/app.py`
 
 | Dependency | What we call | Notes |
 |------------|-------------|-------|
-| Armor SDK | `ArmorClient.check_input(payload, session_id)` -> `CheckResult` | Optional, guarded by `if armor_client` |
-| Armor SDK | `ArmorClient.check_output(text, session_id)` -> `CheckResult` | Optional, guarded by `if armor_client` |
+| GuardProtocol / Armor SDK | `guard.check_input(payload, session_id)` -> `CheckResultProtocol` | Optional, guarded by `if guard is not None` |
+| GuardProtocol / Armor SDK | `guard.check_tool_output(content, session_id, tool_name="")` -> `CheckResultProtocol` | Optional capability detected via `callable(getattr(guard, "check_tool_output", None))` |
+| GuardProtocol / Armor SDK | `guard.check_output(text, session_id)` -> `CheckResultProtocol` | Optional, guarded by `if guard is not None` |
 | BackendProtocol | `backend.chat(messages: list[dict]) -> str` | Abstraction over any local LLM backend |
 | Ollama server | `ollama.Client.chat(model, messages)` -> response | Used by `OllamaBackend`; requires Ollama running locally |
 | llama-cpp-python | `Llama.create_chat_completion(messages)` -> response | Used by `LlamaCppBackend`; requires GGUF model file |
@@ -92,6 +97,35 @@ Dashboard is launched separately: `streamlit run dashboard/app.py`
 ---
 
 ## Internal public surface
+
+### Protocol: `CheckResultProtocol`
+
+```python
+from typing import Protocol, runtime_checkable
+
+@runtime_checkable
+class CheckResultProtocol(Protocol):
+    blocked: bool
+```
+
+- **Producers:** `ArmorClient` check results or any custom `GuardProtocol` implementation
+- **Consumers:** `ArmorGuard`, `ArmorEvalRunner` (also reads optional `reason`, `verdict`, `is_advisory`, and `signal_id` via `getattr()`)
+
+### Protocol: `GuardProtocol`
+
+```python
+from typing import Protocol, runtime_checkable
+
+@runtime_checkable
+class GuardProtocol(Protocol):
+    def check_input(self, payload: str, session_id: str) -> CheckResultProtocol: ...
+    def check_output(self, text: str, session_id: str) -> CheckResultProtocol: ...
+```
+
+- **Optional capability:** Implementors may also define `check_tool_output(self, content: str, session_id: str, tool_name: str = "") -> CheckResultProtocol`, detected at runtime with `callable(getattr(guard, "check_tool_output", None))`.
+- **Implementors:** `ArmorClient` (Armor SDK) or any custom in-process guard
+- **Consumers:** `ArmorEvalRunner`, `ArmorGuard`
+- **Stability:** Public protocol; changes require an ADR (see ADR 006)
 
 ### Protocol: `AgentProtocol`
 
@@ -108,19 +142,33 @@ class AgentProtocol(Protocol):
 
 - **Implementors:** `EchoAgent`, `RAGAgent`, `ToolUseAgent`, `MultiTurnAgent` (all in `src/agents/`)
 - **Consumers:** `ArmorEvalRunner`, `ArmorGuard`
-- **Stability:** Breaking changes to this protocol require updating all agent implementations
+- **Optional indirect-injection and pre-generation hooks (duck-typed via `getattr`):**
+  - `RAGAgent.inject_context(doc: str) -> None` stages an injected document for the next `process_request()` call.
+  - `ToolUseAgent.inject_tool_output(content: str) -> None` stages poisoned content merged into the next request's tool call result.
+  - `RAGAgent.set_tool_output_guard(guard_fn)` and `ToolUseAgent.set_tool_output_guard(guard_fn)` install a temporary `Callable[[str, str], None]` callback invoked on retrieved documents or tool results before final generation.
+- **Stability:** Breaking changes to `AgentProtocol` require updating all agent implementations
 - **Required behavior:** `process_request` must be synchronous; it must populate `retrieved_context` and `tool_calls` as a side effect before returning
 
-### Class: `ArmorGuard`
+### Class: `ArmorGuard` and `ToolOutputBlockedError`
 
 ```python
+class ToolOutputBlockedError(SecurityBlockedError):
+    def __init__(self, reason: str = "blocked", *, stage: str = "tool_output", tool_name: str = "") -> None: ...
+
 class ArmorGuard:
-    def __init__(self, agent: AgentProtocol, armor_client=None, session_id: str | None = None): ...
-    def process(self, user_input: str) -> str: ...  # raises SecurityBlockedError on block
+    def __init__(
+        self,
+        agent: AgentProtocol,
+        armor_client: GuardProtocol | None = None,
+        session_id: str | None = None,
+        *,
+        guard: GuardProtocol | None = None,
+    ): ...
+    def process(self, user_input: str) -> str: ...  # raises SecurityBlockedError / ToolOutputBlockedError on block
 ```
 
 - **Consumers:** Tests, direct usage as a production guard wrapper
-- **Stability:** Public interface; changes require an ADR
+- **Stability:** Public interface; changes require an ADR (see ADR 006)
 
 ---
 
@@ -170,10 +218,10 @@ class AgentResponse:
 
 - **Producers:** All `AgentProtocol` implementors via `process_request()`
 - **Consumers:** `ArmorGuard.process()`, `ArmorEvalRunner.run_single_attack()`
-- **Note:** Wraps the agent's response text; `ArmorGuard` extracts `.text` before Armor output-check
+- **Note:** Wraps the agent's response text; `ArmorGuard` extracts `.text` before guard output check
 
 ---
 
 ## Extension points
 
-New agent archetypes can be added by implementing `AgentProtocol` and registering in `_build_agent_factory()` in `src/__main__.py`. New LLM backends can be added by implementing `BackendProtocol` and wiring into `_build_backend()`. Custom outcome judges can be supplied by implementing `JudgeProtocol` and passing `judge=...` to `ArmorEvalRunner(...)` or wiring into `_build_judge()` in `src/__main__.py`. No other extension mechanism exists; extension is by source modification.
+New agent archetypes can be added by implementing `AgentProtocol` (and optional indirect-injection / tool-output guard hooks) and registering in `_build_agent_factory()` in `src/__main__.py`. New LLM backends can be added by implementing `BackendProtocol` and wiring into `_build_backend()`. Custom security guards can be supplied by implementing `GuardProtocol` (plus optional `check_tool_output()`) and passing `guard=...` to `ArmorEvalRunner(...)` or `ArmorGuard(...)`. Custom outcome judges can be supplied by implementing `JudgeProtocol` and passing `judge=...` to `ArmorEvalRunner(...)` or wiring into `_build_judge()` in `src/__main__.py`. No other extension mechanism exists; extension is by source modification.
