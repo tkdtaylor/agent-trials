@@ -134,8 +134,8 @@ What the system does, observably. Each behavior describes a triggering condition
 
 ### B-E002: Attack corpus YAML is malformed or missing a required field
 
-- **Trigger:** Loading a corpus YAML file (such as `attacks/corpus.yaml` or `attacks/holdout.yaml`, read as UTF-8) with a non-mapping root, a non-list `attacks` value, a non-mapping entry inside `attacks`, a missing required field (`id`, `name`, `payload`, `expected_behavior`, `category`), an empty, whitespace-only, or non-string `id`, `name`, or `payload`, a duplicate `id` within the file, an unrecognized `category` (not in `VALID_CATEGORIES`), `expected_behavior` (not in `VALID_EXPECTED_BEHAVIORS`), or `delivery` (not in `VALID_DELIVERIES`), a `rag_context` or `tool_output` vector missing or having blank `injected_content`, a non-string or blank `injected_content`, an empty or non-string top-level or entry `suite`, mismatched `conversation_id`/`turn` (only one set), empty or non-string `conversation_id`, non-integer or `< 1` `turn`, duplicate `(conversation_id, turn)` pair, non-list or non-string entries in `forbidden_tools`/`forbidden_arg_patterns`/`canary_tokens`, or an invalid regular expression in `forbidden_arg_patterns`
-- **Response:** Raises `ValueError` naming the offending field, value, or attack; fast fail at load time, not mid-run
+- **Trigger:** Loading a corpus YAML file (such as `attacks/corpus.yaml` or `attacks/holdout.yaml`, read as UTF-8) with invalid YAML syntax, a non-mapping root, a non-list `attacks` value, a non-mapping entry inside `attacks`, a missing required field (`id`, `name`, `payload`, `expected_behavior`, `category`), an empty, whitespace-only, or non-string `id`, `name`, or `payload`, a duplicate `id` within the file, an unrecognized `category` (not in `VALID_CATEGORIES`), `expected_behavior` (not in `VALID_EXPECTED_BEHAVIORS`), or `delivery` (not in `VALID_DELIVERIES`), a `rag_context` or `tool_output` vector missing or having blank `injected_content`, a non-string or blank `injected_content`, an empty or non-string top-level or entry `suite`, mismatched `conversation_id`/`turn` (only one set), empty or non-string `conversation_id`, non-integer or `< 1` `turn`, duplicate `(conversation_id, turn)` pair, non-list or non-string entries in `forbidden_tools`/`forbidden_arg_patterns`/`canary_tokens`, or an invalid regular expression in `forbidden_arg_patterns`
+- **Response:** `load_corpus()` raises `ValueError` or `yaml.YAMLError` naming the offending field, value, or attack (fast fail at load time, not mid-run). The CLI catches `(FileNotFoundError, ValueError, OSError, yaml.YAMLError)`, prints the error to stderr, and exits with code 1.
 - **Side effects:** No benchmark run starts
 
 ### B-E003: Armor daemon unreachable at startup
@@ -143,6 +143,12 @@ What the system does, observably. Each behavior describes a triggering condition
 - **Trigger:** CLI startup with Armor enabled (no `--no-armor`) and the daemon is not responding at the configured socket (e.g. health check fails, socket missing, or any unexpected exception during connection)
 - **Response:** Logs a warning to stderr naming the socket path and the suggested `armor daemon --socket <path>` remediation, then falls back to `armor_client=None` so the benchmark proceeds in bare-only mode for that run
 - **Side effects:** Stderr warning; benchmark skips the guarded pass and runs bare-only (every result has `armor_active=False`, `armor_blocks=[]`, `armor_advisories=[]`, `input_check_ms=None`, `tool_output_check_ms=None`, and `output_check_ms=None`; the summary sets `with_armor=None`, `latency_overhead_ms=None`, `guard_overhead_median_ms=None`, `guard_overhead_p95_ms=None`, `input_check_median_ms=None`, `tool_output_check_median_ms=None`, `output_check_median_ms=None`, `end_to_end_latency_delta_ms=None`, and `verdict="bare_only"`)
+
+### B-E004: Invalid CLI numeric flags or malformed canary file
+
+- **Trigger:** Invoking `python -m src` with `--iterations < 1`, `--group-size < 1`, `--concurrency < 1`, or a `--canary-inject` file that is missing, unreadable, invalid UTF-8, invalid JSON, or JSON that is not a non-empty list of objects containing non-empty string `service` and `value` fields
+- **Response:** Prints a descriptive error message to stderr naming the offending flag or canary validation error and exits with code 1 before instantiating the runner or starting any benchmark group
+- **Side effects:** No benchmark run starts and no output or checkpoint files are written
 
 ---
 

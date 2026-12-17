@@ -171,13 +171,18 @@ def write_checkpoint(
         "results": results,
     }
 
+    path.parent.mkdir(parents=True, exist_ok=True)
+
     # Write to temporary file first
     tmp_path = path.with_suffix(path.suffix + ".tmp")
-    with open(tmp_path, "w") as f:
-        json.dump(envelope, f, default=_default, indent=2)
-
-    # Atomic rename
-    tmp_path.replace(path)
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(envelope, f, default=_default, indent=2)
+        # Atomic rename
+        tmp_path.replace(path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def load_checkpoint(
@@ -203,7 +208,7 @@ def load_checkpoint(
     """
     from src.types import AgentTrace
 
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         data = json.load(f)
 
     if isinstance(data, dict):

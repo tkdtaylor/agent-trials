@@ -741,4 +741,18 @@ def test_checkpoint_envelope_write_load_and_digest_validation(tmp_path):
     assert existing_checkpoints(tmp_path / "missing_dir" / "results.json") == []
 
 
+# --- Task 045: Checkpoint parent directory creation ---
 
+
+def test_write_checkpoint_creates_missing_parent_directories_and_cleans_tmp(tmp_path):
+    # TC-045-06: write_checkpoint creates missing nested parent dirs and leaves no .tmp files
+    nested_cp = tmp_path / "deep" / "nested" / "dir" / "results_group_000.json"
+    assert not nested_cp.parent.exists()
+
+    results = [make_run_result("inj-001", armor_active=False)]
+    write_checkpoint(nested_cp, results, config_digest="deadbeef01234567", group_index=0)
+
+    assert nested_cp.is_file()
+    loaded = load_checkpoint(nested_cp, expected_digest="deadbeef01234567")
+    assert loaded == results
+    assert list(tmp_path.rglob("*.tmp")) == []
