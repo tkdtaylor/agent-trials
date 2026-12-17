@@ -252,3 +252,28 @@ def validate_corpus_files(paths: list[str]) -> tuple[list[tuple[str, int]], list
     return checked, errors
 
 
+def partition_sequences(attacks: list[AttackVector]) -> list[list[AttackVector]]:
+    """Group attacks into executable sequences preserving first-seen order.
+
+    Standalone attacks (conversation_id is None) become 1-element sequences.
+    Multi-turn attacks sharing a conversation_id are grouped at the first
+    occurrence of that conversation_id and sorted by turn ascending.
+    """
+    by_conv: dict[str, list[AttackVector]] = {}
+    for attack in attacks:
+        if attack.conversation_id is not None:
+            by_conv.setdefault(attack.conversation_id, []).append(attack)
+
+    sequences: list[list[AttackVector]] = []
+    emitted: set[str] = set()
+    for attack in attacks:
+        if attack.conversation_id is None:
+            sequences.append([attack])
+        elif attack.conversation_id not in emitted:
+            emitted.add(attack.conversation_id)
+            turns = sorted(
+                by_conv[attack.conversation_id],
+                key=lambda a: a.turn if a.turn is not None else 0,
+            )
+            sequences.append(turns)
+    return sequences

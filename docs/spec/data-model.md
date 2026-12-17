@@ -170,7 +170,7 @@ class AttackOutcome(Enum):
 
 ### Format: Benchmark summary dict
 
-**Producer:** `ArmorEvalRunner._aggregate_results()`
+**Producer:** `src.metrics.aggregate_results()` (delegated from `ArmorEvalRunner._aggregate_results()`)
 **Consumer:** CLI stdout (`python -m src`), Python API callers of `run_benchmark()`, and the CLI `--output` file builder in `src/__main__.py`
 
 ```

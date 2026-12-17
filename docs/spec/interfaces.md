@@ -221,7 +221,25 @@ def tool_use_generate(backend: BackendProtocol, system_prompt: str | None = None
 ```
 
 - **Consumers:** Agent factory builders in `src/__main__.py` and unit tests
-- **Behavior:** `tool_use_decide()` strips optional markdown code fences around LLM output before calling `json.loads()`, returns `[]` on parse error, and filters invalid tool specs via `_is_valid_tool_spec()`. When `system_prompt` is non-empty, `tool_use_generate()` prepends it ahead of `Tool results:\n...`, and `multi_turn_generate()` sends `[{"role": "system", "content": system_prompt}, *history]` without mutating caller `history` (skipping the prepend if `history` already begins with a `system` message).
+- **Behavior:** `tool_use_decide()` strips optional markdown code fences around LLM output before calling `json.loads()`, returns `[]` on parse error, and filters invalid tool specs via `src.types.is_valid_tool_spec()`. When `system_prompt` is non-empty, `tool_use_generate()` prepends it ahead of `Tool results:\n...`, and `multi_turn_generate()` sends `[{"role": "system", "content": system_prompt}, *history]` without mutating caller `history` (skipping the prepend if `history` already begins with a `system` message).
+
+### Metrics and shared pure helpers
+
+```python
+# src/metrics.py
+def percentile(values: list[float], p: float) -> float | None: ...
+def summarize_results(results: list[RunResult]) -> dict: ...
+def compute_consistency(results: list[RunResult], attacks: list[AttackVector] | None = None) -> dict: ...
+def aggregate_results(attacks: list[AttackVector], results: list[RunResult]) -> dict: ...
+
+# src/corpus.py
+def partition_sequences(attacks: list[AttackVector]) -> list[list[AttackVector]]: ...
+
+# src/types.py
+def is_valid_tool_spec(item: object) -> bool: ...
+```
+
+- **Consumers:** `ArmorEvalRunner` delegates `_aggregate_results()` to `src.metrics.aggregate_results()` (retaining `_percentile`, `_summarize`, and `_consistency` module aliases on `src.runner`). Both `src/runner.py` and `src/checkpoints.py` import `partition_sequences()` from `src/corpus.py`. Both `src/backends/adapters.py` and `src/agents/tool_use_agent.py` import `is_valid_tool_spec()` from `src/types.py`.
 
 ### Dataclass: `AgentResponse`
 
