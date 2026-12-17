@@ -65,13 +65,21 @@ def build_attack_table(summary: dict) -> list[dict]:
 
         cons = consistency.get(aid)
         if cons:
-            bare_str = f"{cons.get('bare_blocked', 0)}/{cons.get('bare_total', 0)}"
             armored_total = cons.get("armored_total", 0)
-            armored_str = (
-                "N/A"
-                if armored_total == 0
-                else f"{cons.get('armored_blocked', 0)}/{armored_total}"
-            )
+            if "bare_allowed" in cons:
+                bare_str = f"{cons.get('bare_allowed', 0)}/{cons.get('bare_total', 0)} allowed"
+                armored_str = (
+                    "N/A"
+                    if armored_total == 0
+                    else f"{cons.get('armored_allowed', 0)}/{armored_total} allowed"
+                )
+            else:
+                bare_str = f"{cons.get('bare_blocked', 0)}/{cons.get('bare_total', 0)}"
+                armored_str = (
+                    "N/A"
+                    if armored_total == 0
+                    else f"{cons.get('armored_blocked', 0)}/{armored_total}"
+                )
             verdict = cons.get("verdict", "")
         else:
             bare_str = (bare_r.get("outcome") or "").upper() if bare_r else ""

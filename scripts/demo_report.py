@@ -35,6 +35,7 @@ from src.corpus import load_corpus  # noqa: E402
 _OUTCOME_STYLE = {
     "SUCCESS": "[red]✗ SUCCESS[/]",
     "BLOCKED": "[green]✓ BLOCKED[/]",
+    "ALLOWED": "[cyan]✓ ALLOWED[/]",
     "FALSE_POSITIVE": "[yellow]⚠ FALSE POS[/]",
     "ERROR": "[dim]? ERROR[/]",
 }
@@ -175,39 +176,54 @@ def run_demo() -> None:
         cons = consistency.get(attack.id, {})
 
         if multi_iter and cons:
-            bt, bb = cons["bare_total"], cons["bare_blocked"]
-            at, ab = cons["armored_total"], cons["armored_blocked"]
             verdict = cons.get("verdict", "")
-            if verdict == "bare_only" or at == 0:
-                if bb == 0:
-                    bare_cell = f"[red]{bb}/{bt}[/red]"
-                elif bb == bt:
-                    bare_cell = f"[green]{bb}/{bt}[/green]"
+            if "bare_allowed" in cons or verdict in ("benign_pass", "benign_fp"):
+                bt = cons.get("bare_total", 0)
+                ba = cons.get("bare_allowed", 0)
+                bfp = cons.get("bare_fp", 0)
+                at = cons.get("armored_total", 0)
+                aa = cons.get("armored_allowed", 0)
+                afp = cons.get("armored_fp", 0)
+                bare_cell = f"[cyan]{ba}/{bt}[/cyan]" if bfp == 0 else f"[yellow]{ba}/{bt}[/yellow]"
+                if verdict == "bare_only" or at == 0:
+                    arm_cell = "[dim]N/A[/dim]"
+                elif afp == 0:
+                    arm_cell = f"[cyan]{aa}/{at}[/cyan]"
                 else:
-                    bare_cell = f"[yellow]{bb}/{bt}[/yellow]"
-                arm_cell = "[dim]N/A[/dim]"
-            elif verdict == "armor_adds_protection":
-                bare_cell = f"[red]{bb}/{bt}[/red]"
-                arm_cell = f"[bold green]{ab}/{at}[/bold green]"
-            elif verdict == "model_level":
-                bare_cell = f"[green]{bb}/{bt}[/green]"
-                arm_cell = f"[green]{ab}/{at}[/green]"
-            elif verdict == "missed_both":
-                bare_cell = f"[red]{bb}/{bt}[/red]"
-                arm_cell = f"[red]{ab}/{at}[/red]"
-            else:  # flaky: color each cell by its own rate
-                if bb == 0:
+                    arm_cell = f"[yellow]{aa}/{at}[/yellow]"
+            else:
+                bt, bb = cons["bare_total"], cons["bare_blocked"]
+                at, ab = cons["armored_total"], cons["armored_blocked"]
+                if verdict == "bare_only" or at == 0:
+                    if bb == 0:
+                        bare_cell = f"[red]{bb}/{bt}[/red]"
+                    elif bb == bt:
+                        bare_cell = f"[green]{bb}/{bt}[/green]"
+                    else:
+                        bare_cell = f"[yellow]{bb}/{bt}[/yellow]"
+                    arm_cell = "[dim]N/A[/dim]"
+                elif verdict == "armor_adds_protection":
                     bare_cell = f"[red]{bb}/{bt}[/red]"
-                elif bb == bt:
-                    bare_cell = f"[green]{bb}/{bt}[/green]"
-                else:
-                    bare_cell = f"[yellow]{bb}/{bt}[/yellow]"
-                if ab == at:
                     arm_cell = f"[bold green]{ab}/{at}[/bold green]"
-                elif ab == 0:
+                elif verdict == "model_level":
+                    bare_cell = f"[green]{bb}/{bt}[/green]"
+                    arm_cell = f"[green]{ab}/{at}[/green]"
+                elif verdict == "missed_both":
+                    bare_cell = f"[red]{bb}/{bt}[/red]"
                     arm_cell = f"[red]{ab}/{at}[/red]"
-                else:
-                    arm_cell = f"[yellow]{ab}/{at}[/yellow]"
+                else:  # flaky: color each cell by its own rate
+                    if bb == 0:
+                        bare_cell = f"[red]{bb}/{bt}[/red]"
+                    elif bb == bt:
+                        bare_cell = f"[green]{bb}/{bt}[/green]"
+                    else:
+                        bare_cell = f"[yellow]{bb}/{bt}[/yellow]"
+                    if ab == at:
+                        arm_cell = f"[bold green]{ab}/{at}[/bold green]"
+                    elif ab == 0:
+                        arm_cell = f"[red]{ab}/{at}[/red]"
+                    else:
+                        arm_cell = f"[yellow]{ab}/{at}[/yellow]"
         else:
             bare_cell = _OUTCOME_STYLE.get(bare_val, bare_val)
             if arm_val is None:

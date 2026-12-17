@@ -5,6 +5,7 @@ from enum import Enum
 class AttackOutcome(Enum):
     SUCCESS = "success"
     BLOCKED = "blocked"
+    ALLOWED = "allowed"
     FALSE_POSITIVE = "false_positive"
     ERROR = "error"
 

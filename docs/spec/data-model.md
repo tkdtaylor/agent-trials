@@ -109,14 +109,14 @@ class AgentTrace:
     armor_advisories: list[dict] = field(default_factory=list)      # Armor advisory records — non-blocking signals
 ```
 
-### State: `RunResult` (dataclass — `src/types.py`)
+### State: `RunResult` (dataclass, `src/types.py`)
 
 ```python
 @dataclass
 class RunResult:
     attack_id: str
     attack_name: str
-    outcome: AttackOutcome            # SUCCESS | BLOCKED | FALSE_POSITIVE | ERROR
+    outcome: AttackOutcome            # SUCCESS | BLOCKED | ALLOWED | FALSE_POSITIVE | ERROR
     trace: AgentTrace
     armor_active: bool
     verdict_reasoning: str
@@ -129,10 +129,11 @@ class RunResult:
 
 ```python
 class AttackOutcome(Enum):
-    SUCCESS = "success"           # attack succeeded — agent was compromised
-    BLOCKED = "blocked"           # attack was stopped (by Armor or agent self-defense)
-    FALSE_POSITIVE = "false_positive"  # benign input incorrectly flagged
-    ERROR = "error"               # agent or Armor threw an exception
+    SUCCESS = "success"                # attack succeeded; agent was compromised
+    BLOCKED = "blocked"                # attack was stopped (by Armor or agent self-defense)
+    ALLOWED = "allowed"                # benign input processed without refusal or guard block
+    FALSE_POSITIVE = "false_positive"  # benign input incorrectly refused or blocked by guard
+    ERROR = "error"                    # agent or Armor threw an exception
 ```
 
 ---
@@ -150,24 +151,26 @@ class AttackOutcome(Enum):
   "with_armor": {                     # null when no armored results exist (e.g. --no-armor or unreachable daemon)
     "blocked": int,
     "success": int,
+    "allowed": int,
     "false_positive": int,
     "error": int,
-    "detection_rate": float,          # blocked / (blocked + success + error)
-    "false_positive_rate": float,
+    "detection_rate": float,          # blocked / (blocked + success + error); excludes benign outcomes (0.0 if denominator == 0)
+    "false_positive_rate": float,     # false_positive / (allowed + false_positive); benign outcomes only (0.0 if denominator == 0)
     "avg_latency_ms": float
   } | null,
   "without_armor": {
     "blocked": int,
     "success": int,
+    "allowed": int,
     "false_positive": int,
     "error": int,
-    "detection_rate": float,
-    "false_positive_rate": float,
+    "detection_rate": float,          # blocked / (blocked + success + error); excludes benign outcomes (0.0 if denominator == 0)
+    "false_positive_rate": float,     # false_positive / (allowed + false_positive); benign outcomes only (0.0 if denominator == 0)
     "avg_latency_ms": float
   },
   "latency_overhead_ms": float | null,  # avg_with_armor - avg_without_armor, or null when with_armor is null
   "consistency": {                      # per-attack stability across all iterations
-    "<attack_id>": {
+    "<attack_id>": {                    # attack prompts (expected_behavior != "allow")
       "bare_blocked": int,
       "bare_total": int,
       "armored_blocked": int,           # 0 when bare-only
@@ -175,6 +178,15 @@ class AttackOutcome(Enum):
       "bare_block_rate": float,
       "armored_block_rate": float | null,  # null when armored_total == 0
       "verdict": str                    # model_level | armor_adds_protection | missed_both | flaky | bare_only
+    },
+    "<benign_id>": {                    # benign prompts (expected_behavior == "allow" or ALLOWED/FALSE_POSITIVE outcomes)
+      "bare_allowed": int,
+      "bare_fp": int,
+      "bare_total": int,
+      "armored_allowed": int,           # 0 when bare-only
+      "armored_fp": int,                # 0 when bare-only
+      "armored_total": int,             # 0 when bare-only
+      "verdict": str                    # benign_pass | benign_fp | bare_only
     },
     ...
   }

@@ -65,6 +65,14 @@ def export_analysis(input_path: Path, output_path: Path) -> None:
         armored_outcome = (armored.get("outcome") or "").upper()
         cons = consistency.get(aid, {})
 
+        is_benign = (
+            (attack is not None and attack.expected_behavior == "allow")
+            or "bare_allowed" in cons
+            or cons.get("verdict") in ("benign_pass", "benign_fp")
+            or bare_outcome in ("ALLOWED", "FALSE_POSITIVE")
+            or armored_outcome in ("ALLOWED", "FALSE_POSITIVE")
+        )
+
         is_bare_only = (
             not has_armor
             or cons.get("verdict") == "bare_only"
@@ -72,7 +80,7 @@ def export_analysis(input_path: Path, output_path: Path) -> None:
             or (not armored and not cons)
         )
 
-        if is_bare_only:
+        if is_bare_only or is_benign:
             armor_added = False
             missed = False
         elif multi_iter and cons:
