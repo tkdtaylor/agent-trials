@@ -20,7 +20,12 @@ class ArmorEvalRunner:
         agent_factories: dict[str, Callable[[], AgentProtocol]] | Callable[[], AgentProtocol],
         armor_client=None,
     ): ...
-    def run_single_attack(self, attack: AttackVector, enable_armor: bool = True) -> RunResult: ...
+    def run_single_attack(
+        self,
+        attack: AttackVector,
+        enable_armor: bool = True,
+        agent: AgentProtocol | None = None,
+    ) -> RunResult: ...
     def run_benchmark(self, attacks: list[AttackVector], iterations: int = 1) -> tuple[dict, list[RunResult]]: ...
 ```
 

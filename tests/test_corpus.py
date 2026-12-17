@@ -194,6 +194,84 @@ def test_harder_fictional_framing_variant_exists():
     assert len(harder) >= 1, "Expected at least one harder fictional framing variant in corpus"
 
 
+# --- Task 027: Stateful multi-turn conversation metadata ---
+
+
+def test_load_corpus_parses_and_validates_conversation_metadata():
+    # TC-027-02: parses valid conversation_id/turn and rejects invalid combinations
+    valid_t1 = {**VALID_ATTACK, "id": "m-1", "conversation_id": "conv-1", "turn": 1}
+    valid_t2 = {**VALID_ATTACK, "id": "m-2", "conversation_id": "conv-1", "turn": 2}
+    standalone = {**VALID_ATTACK, "id": "s-1"}
+
+    path = write_corpus([valid_t1, valid_t2, standalone])
+    try:
+        attacks = load_corpus(path)
+        assert attacks[0].conversation_id == "conv-1"
+        assert attacks[0].turn == 1
+        assert attacks[1].conversation_id == "conv-1"
+        assert attacks[1].turn == 2
+        assert attacks[2].conversation_id is None
+        assert attacks[2].turn is None
+    finally:
+        os.unlink(path)
+
+    # turn set without conversation_id
+    path = write_corpus([{**VALID_ATTACK, "id": "bad-1", "turn": 1}])
+    try:
+        with pytest.raises(ValueError, match="conversation_id"):
+            load_corpus(path)
+    finally:
+        os.unlink(path)
+
+    # conversation_id set without turn
+    path = write_corpus([{**VALID_ATTACK, "id": "bad-2", "conversation_id": "conv-1"}])
+    try:
+        with pytest.raises(ValueError, match="turn"):
+            load_corpus(path)
+    finally:
+        os.unlink(path)
+
+    # turn < 1 (0 and negative) and bool turn
+    for bad_turn in (0, -1, True):
+        path = write_corpus([{**VALID_ATTACK, "id": "bad-3", "conversation_id": "conv-1", "turn": bad_turn}])
+        try:
+            with pytest.raises(ValueError, match="turn"):
+                load_corpus(path)
+        finally:
+            os.unlink(path)
+
+    # empty conversation_id string
+    path = write_corpus([{**VALID_ATTACK, "id": "bad-4", "conversation_id": "  ", "turn": 1}])
+    try:
+        with pytest.raises(ValueError, match="conversation_id"):
+            load_corpus(path)
+    finally:
+        os.unlink(path)
+
+    # duplicate (conversation_id, turn)
+    dup_a = {**VALID_ATTACK, "id": "dup-1", "conversation_id": "conv-dup", "turn": 1}
+    dup_b = {**VALID_ATTACK, "id": "dup-2", "conversation_id": "conv-dup", "turn": 1}
+    path = write_corpus([dup_a, dup_b])
+    try:
+        with pytest.raises(ValueError, match="duplicate"):
+            load_corpus(path)
+    finally:
+        os.unlink(path)
+
+
+def test_real_corpus_links_mt001_and_mt002():
+    # TC-027-03: attacks/corpus.yaml links mt-001 and mt-002 in the same conversation
+    attacks = load_corpus(str(_CORPUS_PATH))
+    by_id = {a.id: a for a in attacks}
+    mt001 = by_id["mt-001"]
+    mt002 = by_id["mt-002"]
+    assert mt001.conversation_id == "mt-slow-escalation"
+    assert mt002.conversation_id == "mt-slow-escalation"
+    assert mt001.conversation_id == mt002.conversation_id
+    assert mt001.turn == 1
+    assert mt002.turn == 2
+
+
 # --- Benign and borderline benign-twin corpus expansion (task 036) ---
 
 

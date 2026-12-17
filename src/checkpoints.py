@@ -12,20 +12,55 @@ from enum import Enum
 from src.types import AttackOutcome, AttackVector, RunResult
 
 
+def _atomic_units(attacks: list[AttackVector]) -> list[list[AttackVector]]:
+    """Group attacks into atomic units so turns sharing a conversation_id stay together."""
+    by_conv: dict[str, list[AttackVector]] = {}
+    for attack in attacks:
+        if attack.conversation_id is not None:
+            by_conv.setdefault(attack.conversation_id, []).append(attack)
+
+    units: list[list[AttackVector]] = []
+    emitted: set[str] = set()
+    for attack in attacks:
+        if attack.conversation_id is None:
+            units.append([attack])
+        elif attack.conversation_id not in emitted:
+            emitted.add(attack.conversation_id)
+            turns = sorted(
+                by_conv[attack.conversation_id],
+                key=lambda a: a.turn if a.turn is not None else 0,
+            )
+            units.append(turns)
+    return units
+
+
 def split_into_groups(attacks: list[AttackVector], group_size: int) -> list[list[AttackVector]]:
     """Partition attacks into sequential groups of at most group_size.
 
+    All turns sharing a conversation_id are treated as an atomic unit and never
+    split across groups, even if a single conversation exceeds group_size.
+
     Args:
         attacks: List of attack vectors to split.
-        group_size: Maximum attacks per group.
+        group_size: Maximum attacks per group (exceeded only by a single oversized conversation).
 
     Returns:
         List of groups, where each group is a list of attacks.
     """
-    groups = []
-    for i in range(0, len(attacks), group_size):
-        groups.append(attacks[i : i + group_size])
+    if group_size < 1:
+        raise ValueError(f"group_size must be >= 1, got {group_size}")
+
+    groups: list[list[AttackVector]] = []
+    current: list[AttackVector] = []
+    for unit in _atomic_units(attacks):
+        if current and len(current) + len(unit) > group_size:
+            groups.append(current)
+            current = []
+        current.extend(unit)
+    if current:
+        groups.append(current)
     return groups
+
 
 
 def checkpoint_path(output: pathlib.Path, group_index: int) -> pathlib.Path:

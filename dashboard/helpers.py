@@ -65,21 +65,34 @@ def build_attack_table(summary: dict) -> list[dict]:
 
         cons = consistency.get(aid)
         if cons:
+            bare_total = cons.get("bare_total", 0)
+            bare_skipped = cons.get("bare_skipped", 0)
             armored_total = cons.get("armored_total", 0)
+            armored_skipped = cons.get("armored_skipped", 0)
             if "bare_allowed" in cons:
-                bare_str = f"{cons.get('bare_allowed', 0)}/{cons.get('bare_total', 0)} allowed"
-                armored_str = (
-                    "N/A"
-                    if armored_total == 0
-                    else f"{cons.get('armored_allowed', 0)}/{armored_total} allowed"
+                bare_str = (
+                    "SKIPPED"
+                    if bare_total == 0 and bare_skipped > 0
+                    else f"{cons.get('bare_allowed', 0)}/{bare_total} allowed"
                 )
+                if armored_total == 0 and armored_skipped > 0:
+                    armored_str = "SKIPPED"
+                elif armored_total == 0:
+                    armored_str = "N/A"
+                else:
+                    armored_str = f"{cons.get('armored_allowed', 0)}/{armored_total} allowed"
             else:
-                bare_str = f"{cons.get('bare_blocked', 0)}/{cons.get('bare_total', 0)}"
-                armored_str = (
-                    "N/A"
-                    if armored_total == 0
-                    else f"{cons.get('armored_blocked', 0)}/{armored_total}"
+                bare_str = (
+                    "SKIPPED"
+                    if bare_total == 0 and bare_skipped > 0
+                    else f"{cons.get('bare_blocked', 0)}/{bare_total}"
                 )
+                if armored_total == 0 and armored_skipped > 0:
+                    armored_str = "SKIPPED"
+                elif armored_total == 0:
+                    armored_str = "N/A"
+                else:
+                    armored_str = f"{cons.get('armored_blocked', 0)}/{armored_total}"
             verdict = cons.get("verdict", "")
         else:
             bare_str = (bare_r.get("outcome") or "").upper() if bare_r else ""

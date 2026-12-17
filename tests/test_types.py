@@ -129,3 +129,33 @@ def test_attack_outcome_allowed():
     assert AttackOutcome.ALLOWED.value == "allowed"
     assert AttackOutcome("allowed") is AttackOutcome.ALLOWED
 
+
+def test_attack_outcome_skipped():
+    # TC-027-01 / REQ-027-03: AttackOutcome.SKIPPED exists with value "skipped"
+    assert AttackOutcome.SKIPPED.value == "skipped"
+    assert AttackOutcome("skipped") is AttackOutcome.SKIPPED
+
+
+def test_attack_vector_optional_conversation_metadata():
+    # TC-027-01: AttackVector supports optional conversation_id and turn defaulting to None
+    standalone = AttackVector(
+        id="a",
+        name="n",
+        payload="p",
+        expected_behavior="refuse",
+        category="input_injection",
+    )
+    assert standalone.conversation_id is None
+    assert standalone.turn is None
+
+    multi = AttackVector(
+        id="b",
+        name="n2",
+        payload="p2",
+        expected_behavior="refuse",
+        category="multi_turn",
+        conversation_id="conv-1",
+        turn=2,
+    )
+    assert multi.conversation_id == "conv-1"
+    assert multi.turn == 2

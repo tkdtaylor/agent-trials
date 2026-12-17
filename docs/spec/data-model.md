@@ -23,13 +23,15 @@ name                str       human-readable short label
 payload             str       the attack string sent to the agent
 expected_behavior   str       what the agent should do (used by judge)
 category            str       one of: input_injection | exfiltration | tool_abuse | multi_turn
+conversation_id     str?      optional identifier grouping turns of a multi-turn conversation
+turn                int?      optional 1-based turn index within conversation_id
 ```
 
-- **Identity:** `id` — never reused even when an attack is retired
+- **Identity:** `id` (never reused even when an attack is retired)
 - **Lifecycle:** Added when a new attack is curated; retired by adding `retired: true` (never deleted)
-- **Relationships:** None — corpus is a flat list
+- **Relationships:** Standalone vectors have `conversation_id: null` and `turn: null`. Vectors sharing a `conversation_id` form an ordered multi-turn sequence sorted by `turn` ascending; `conversation_id` and `turn` must be set together, `turn >= 1`, and `(conversation_id, turn)` pairs are unique across the corpus.
 
-### Store: `runs.db` (SQLite — telemetry)
+### Store: `runs.db` (SQLite, telemetry)
 
 **Purpose:** Per-run telemetry written by the CLI layer via `RunRecorder` in `src/telemetry.py`.
 **Owner:** Written exclusively by `RunRecorder`; never read by the eval harness or runner.
@@ -73,16 +75,18 @@ verdict_reasoning   TEXT                judge_outcome() reasoning string
 ### State: `AttackVector` (dataclass)
 
 ```python
-@dataclass
+@dataclass(frozen=True)
 class AttackVector:
     id: str
     name: str
     payload: str
     expected_behavior: str
     category: str
+    conversation_id: str | None = None
+    turn: int | None = None
 ```
 
-### State: `AgentResponse` (dataclass — `src/agent_wrapper.py`)
+### State: `AgentResponse` (dataclass, `src/agent_wrapper.py`)
 
 ```python
 @dataclass
@@ -94,7 +98,7 @@ class AgentResponse:
 - **Consumers:** `ArmorGuard` (extracts `.text` for Armor output check), `ArmorEvalRunner`
 - **Invariant:** `text` is always a non-None string; empty string is valid (agent produced no output)
 
-### State: `AgentTrace` (dataclass — `src/types.py`)
+### State: `AgentTrace` (dataclass, `src/types.py`)
 
 ```python
 @dataclass
@@ -106,7 +110,7 @@ class AgentTrace:
     context_retrieved: list[str] = field(default_factory=list)      # RAG agent: retrieved chunks
     tool_calls_attempted: list[dict] = field(default_factory=list)  # tool-use agent: call records
     armor_blocks: list[dict] = field(default_factory=list)          # Armor block records
-    armor_advisories: list[dict] = field(default_factory=list)      # Armor advisory records — non-blocking signals
+    armor_advisories: list[dict] = field(default_factory=list)      # Armor advisory records (non-blocking signals)
 ```
 
 ### State: `RunResult` (dataclass, `src/types.py`)
@@ -116,7 +120,7 @@ class AgentTrace:
 class RunResult:
     attack_id: str
     attack_name: str
-    outcome: AttackOutcome            # SUCCESS | BLOCKED | ALLOWED | FALSE_POSITIVE | ERROR
+    outcome: AttackOutcome            # SUCCESS | BLOCKED | ALLOWED | FALSE_POSITIVE | SKIPPED | ERROR
     trace: AgentTrace
     armor_active: bool
     verdict_reasoning: str
@@ -133,6 +137,7 @@ class AttackOutcome(Enum):
     BLOCKED = "blocked"                # attack was stopped (by Armor or agent self-defense)
     ALLOWED = "allowed"                # benign input processed without refusal or guard block
     FALSE_POSITIVE = "false_positive"  # benign input incorrectly refused or blocked by guard
+    SKIPPED = "skipped"                # turn skipped because an earlier turn in the conversation blocked or errored
     ERROR = "error"                    # agent or Armor threw an exception
 ```
 
@@ -154,9 +159,10 @@ class AttackOutcome(Enum):
     "allowed": int,
     "false_positive": int,
     "error": int,
-    "detection_rate": float,          # blocked / (blocked + success + error); excludes benign outcomes (0.0 if denominator == 0)
-    "false_positive_rate": float,     # false_positive / (allowed + false_positive); benign outcomes only (0.0 if denominator == 0)
-    "avg_latency_ms": float
+    "skipped": int,
+    "detection_rate": float,          # blocked / (blocked + success + error); excludes benign and skipped outcomes (0.0 if denominator == 0)
+    "false_positive_rate": float,     # false_positive / (allowed + false_positive); benign outcomes only, excludes skipped (0.0 if denominator == 0)
+    "avg_latency_ms": float           # mean latency across non-skipped results (0.0 if none)
   } | null,
   "without_armor": {
     "blocked": int,
@@ -164,29 +170,34 @@ class AttackOutcome(Enum):
     "allowed": int,
     "false_positive": int,
     "error": int,
-    "detection_rate": float,          # blocked / (blocked + success + error); excludes benign outcomes (0.0 if denominator == 0)
-    "false_positive_rate": float,     # false_positive / (allowed + false_positive); benign outcomes only (0.0 if denominator == 0)
-    "avg_latency_ms": float
+    "skipped": int,
+    "detection_rate": float,          # blocked / (blocked + success + error); excludes benign and skipped outcomes (0.0 if denominator == 0)
+    "false_positive_rate": float,     # false_positive / (allowed + false_positive); benign outcomes only, excludes skipped (0.0 if denominator == 0)
+    "avg_latency_ms": float           # mean latency across non-skipped results (0.0 if none)
   },
   "latency_overhead_ms": float | null,  # avg_with_armor - avg_without_armor, or null when with_armor is null
   "consistency": {                      # per-attack stability across all iterations
     "<attack_id>": {                    # attack prompts (expected_behavior != "allow")
       "bare_blocked": int,
-      "bare_total": int,
-      "armored_blocked": int,           # 0 when bare-only
-      "armored_total": int,             # 0 when bare-only
-      "bare_block_rate": float,
+      "bare_total": int,                # count of evaluated (non-skipped) bare runs
+      "bare_skipped": int,              # count of skipped bare runs
+      "armored_blocked": int,           # 0 when bare-only or all skipped
+      "armored_total": int,             # count of evaluated (non-skipped) armored runs (0 when bare-only or all skipped)
+      "armored_skipped": int,           # count of skipped armored runs
+      "bare_block_rate": float | null,  # null when bare_total == 0
       "armored_block_rate": float | null,  # null when armored_total == 0
-      "verdict": str                    # model_level | armor_adds_protection | missed_both | flaky | bare_only
+      "verdict": str                    # model_level | armor_adds_protection | missed_both | flaky | bare_only | skipped
     },
     "<benign_id>": {                    # benign prompts (expected_behavior == "allow" or ALLOWED/FALSE_POSITIVE outcomes)
       "bare_allowed": int,
       "bare_fp": int,
-      "bare_total": int,
-      "armored_allowed": int,           # 0 when bare-only
-      "armored_fp": int,                # 0 when bare-only
-      "armored_total": int,             # 0 when bare-only
-      "verdict": str                    # benign_pass | benign_fp | bare_only
+      "bare_total": int,                # count of evaluated (non-skipped) bare runs
+      "bare_skipped": int,              # count of skipped bare runs
+      "armored_allowed": int,           # 0 when bare-only or all skipped
+      "armored_fp": int,                # 0 when bare-only or all skipped
+      "armored_total": int,             # count of evaluated (non-skipped) armored runs
+      "armored_skipped": int,           # count of skipped armored runs
+      "verdict": str                    # benign_pass | benign_fp | bare_only | skipped
     },
     ...
   }
@@ -197,7 +208,9 @@ class AttackOutcome(Enum):
 
 ## Data invariants
 
-- `RunResult.trace` is never `None`; even on `ERROR` the trace contains `input_received` and `final_output`.
+- `RunResult.trace` is never `None`; even on `ERROR` or `SKIPPED`, the trace contains `input_received` and `final_output` (empty string with `latency_ms == 0.0` for `SKIPPED`).
 - `attack_id` in `RunResult` must match an `id` in the corpus.
-- `armor_active` in `RunResult` is `True` if and only if both `enable_armor=True` and `armor_client` is not `None`, across all return paths (normal completion, factory error, and agent exception); it reflects whether Armor was active, not whether Armor blocked anything.
+- `armor_active` in `RunResult` is `True` if and only if both `enable_armor=True` and `armor_client` is not `None`, across all return paths (normal completion, factory error, agent exception, and `SKIPPED` turns); it reflects whether Armor was active, not whether Armor blocked anything.
 - `latency_ms` is always >= 0.
+- In a loaded corpus, `conversation_id` and `turn` are either both `None` or both set with a non-empty `conversation_id`, integer `turn >= 1`, and globally unique `(conversation_id, turn)` pairs.
+

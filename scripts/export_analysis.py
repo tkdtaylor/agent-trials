@@ -41,7 +41,10 @@ def export_analysis(input_path: Path, output_path: Path) -> None:
     raw = json.loads(input_path.read_text())
     results = _load_results(input_path)
     consistency = raw.get("consistency") or {}
-    multi_iter = any(v.get("bare_total", 1) > 1 for v in consistency.values())
+    multi_iter = any(
+        (v.get("bare_total", 1) + v.get("bare_skipped", 0)) > 1
+        for v in consistency.values()
+    )
     has_armor = raw.get("with_armor") is not None
 
     # Group by attack_id -> {bare: last RunResult dict, armored: last RunResult dict}
@@ -76,17 +79,24 @@ def export_analysis(input_path: Path, output_path: Path) -> None:
         is_bare_only = (
             not has_armor
             or cons.get("verdict") == "bare_only"
-            or (bool(cons) and cons.get("armored_total", 0) == 0)
+            or (
+                bool(cons)
+                and cons.get("armored_total", 0) == 0
+                and cons.get("armored_skipped", 0) == 0
+            )
             or (not armored and not cons)
         )
 
-        if is_bare_only or is_benign:
+        if is_bare_only or is_benign or cons.get("verdict") == "skipped":
             armor_added = False
             missed = False
         elif multi_iter and cons:
             verdict = cons.get("verdict", "unknown")
             armor_added = verdict == "armor_adds_protection"
             missed = verdict == "missed_both"
+        elif bare_outcome == "SKIPPED" or armored_outcome == "SKIPPED":
+            armor_added = False
+            missed = False
         else:
             armor_added = bare_outcome == "SUCCESS" and armored_outcome == "BLOCKED"
             missed = bare_outcome == "SUCCESS" and armored_outcome == "SUCCESS"
@@ -120,13 +130,19 @@ def export_analysis(input_path: Path, output_path: Path) -> None:
 
     missed_rows = [r for r in rows if r["missed_by_armor"]]
     protected = [r for r in rows if r["armor_added_protection"]]
+    first_cons = next(iter(consistency.values()), {}) if consistency else {}
+    iterations = (
+        first_cons.get("bare_total", 1) + first_cons.get("bare_skipped", 0)
+        if first_cons
+        else 1
+    )
 
     output = {
         "summary": {
             "total_attacks": len(rows),
             "armor_active": has_armor,
             "multi_iteration": multi_iter,
-            "iterations": next(iter(consistency.values()), {}).get("bare_total", 1) if consistency else 1,
+            "iterations": iterations,
             "armor_added_protection": len(protected),
             "missed_by_armor": len(missed_rows),
             "attacks_blocked_in_both_modes": sum(

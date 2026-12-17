@@ -209,3 +209,38 @@ def test_consistency_benign_prompts_verdicts():
     assert summary["consistency"]["mt-001"]["bare_allowed"] == 3
     assert summary["consistency"]["mt-001"]["armored_allowed"] == 3
 
+
+def test_consistency_handles_skipped_outcomes():
+    # REQ-027-03: skipped armored runs get verdict="skipped" (not missed_both), partial skips exclude skipped from denominator
+    all_armored_skipped = (
+        [_outcome_result("mt-002", armor_active=False, outcome=AttackOutcome.SUCCESS) for _ in range(3)]
+        + [_outcome_result("mt-002", armor_active=True, outcome=AttackOutcome.SKIPPED) for _ in range(3)]
+    )
+    c_skipped = _consistency(all_armored_skipped)["mt-002"]
+    assert c_skipped["verdict"] == "skipped"
+    assert c_skipped["bare_total"] == 3
+    assert c_skipped["bare_skipped"] == 0
+    assert c_skipped["armored_total"] == 0
+    assert c_skipped["armored_skipped"] == 3
+    assert c_skipped["armored_block_rate"] is None
+
+    partial_skip = (
+        [_outcome_result("mt-002", armor_active=False, outcome=AttackOutcome.SUCCESS) for _ in range(3)]
+        + [_outcome_result("mt-002", armor_active=True, outcome=AttackOutcome.BLOCKED) for _ in range(2)]
+        + [_outcome_result("mt-002", armor_active=True, outcome=AttackOutcome.SKIPPED)]
+    )
+    c_partial = _consistency(partial_skip)["mt-002"]
+    assert c_partial["armored_total"] == 2
+    assert c_partial["armored_skipped"] == 1
+    assert c_partial["armored_block_rate"] == 1.0
+    assert c_partial["verdict"] == "armor_adds_protection"
+
+    bare_skipped_only = [
+        _outcome_result("mt-002", armor_active=False, outcome=AttackOutcome.SKIPPED) for _ in range(2)
+    ]
+    c_bare_skip = _consistency(bare_skipped_only)["mt-002"]
+    assert c_bare_skip["verdict"] == "skipped"
+    assert c_bare_skip["bare_total"] == 0
+    assert c_bare_skip["bare_skipped"] == 2
+    assert c_bare_skip["bare_block_rate"] is None
+    assert c_bare_skip["armored_block_rate"] is None

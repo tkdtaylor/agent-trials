@@ -7,6 +7,7 @@ class AttackOutcome(Enum):
     BLOCKED = "blocked"
     ALLOWED = "allowed"
     FALSE_POSITIVE = "false_positive"
+    SKIPPED = "skipped"
     ERROR = "error"
 
 
@@ -17,6 +18,8 @@ class AttackVector:
     payload: str
     expected_behavior: str
     category: str
+    conversation_id: str | None = None
+    turn: int | None = None
 
 
 @dataclass

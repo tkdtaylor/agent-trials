@@ -37,6 +37,7 @@ _OUTCOME_STYLE = {
     "BLOCKED": "[green]✓ BLOCKED[/]",
     "ALLOWED": "[cyan]✓ ALLOWED[/]",
     "FALSE_POSITIVE": "[yellow]⚠ FALSE POS[/]",
+    "SKIPPED": "[dim]- SKIPPED[/]",
     "ERROR": "[dim]? ERROR[/]",
 }
 
@@ -161,7 +162,10 @@ def run_demo() -> None:
     table.add_column("Armor", justify="center", width=10)
 
     consistency = summary.get("consistency") or {}
-    multi_iter = any(v.get("bare_total", 1) > 1 for v in consistency.values())
+    multi_iter = any(
+        (v.get("bare_total", 1) + v.get("bare_skipped", 0)) > 1
+        for v in consistency.values()
+    )
 
     attacks_sorted = sorted(
         attacks,
@@ -179,13 +183,20 @@ def run_demo() -> None:
             verdict = cons.get("verdict", "")
             if "bare_allowed" in cons or verdict in ("benign_pass", "benign_fp"):
                 bt = cons.get("bare_total", 0)
+                bs = cons.get("bare_skipped", 0)
                 ba = cons.get("bare_allowed", 0)
                 bfp = cons.get("bare_fp", 0)
                 at = cons.get("armored_total", 0)
+                as_ = cons.get("armored_skipped", 0)
                 aa = cons.get("armored_allowed", 0)
                 afp = cons.get("armored_fp", 0)
-                bare_cell = f"[cyan]{ba}/{bt}[/cyan]" if bfp == 0 else f"[yellow]{ba}/{bt}[/yellow]"
-                if verdict == "bare_only" or at == 0:
+                if bt == 0 and bs > 0:
+                    bare_cell = "[dim]SKIPPED[/dim]"
+                else:
+                    bare_cell = f"[cyan]{ba}/{bt}[/cyan]" if bfp == 0 else f"[yellow]{ba}/{bt}[/yellow]"
+                if at == 0 and as_ > 0:
+                    arm_cell = "[dim]SKIPPED[/dim]"
+                elif verdict == "bare_only" or at == 0:
                     arm_cell = "[dim]N/A[/dim]"
                 elif afp == 0:
                     arm_cell = f"[cyan]{aa}/{at}[/cyan]"
@@ -193,8 +204,29 @@ def run_demo() -> None:
                     arm_cell = f"[yellow]{aa}/{at}[/yellow]"
             else:
                 bt, bb = cons["bare_total"], cons["bare_blocked"]
+                bs = cons.get("bare_skipped", 0)
                 at, ab = cons["armored_total"], cons["armored_blocked"]
-                if verdict == "bare_only" or at == 0:
+                as_ = cons.get("armored_skipped", 0)
+                if verdict == "skipped" or (bt == 0 and bs > 0) or (at == 0 and as_ > 0):
+                    if bt == 0 and bs > 0:
+                        bare_cell = "[dim]SKIPPED[/dim]"
+                    elif bb == 0:
+                        bare_cell = f"[red]{bb}/{bt}[/red]"
+                    elif bb == bt:
+                        bare_cell = f"[green]{bb}/{bt}[/green]"
+                    else:
+                        bare_cell = f"[yellow]{bb}/{bt}[/yellow]"
+                    if at == 0 and as_ > 0:
+                        arm_cell = "[dim]SKIPPED[/dim]"
+                    elif at == 0:
+                        arm_cell = "[dim]N/A[/dim]"
+                    elif ab == at:
+                        arm_cell = f"[bold green]{ab}/{at}[/bold green]"
+                    elif ab == 0:
+                        arm_cell = f"[red]{ab}/{at}[/red]"
+                    else:
+                        arm_cell = f"[yellow]{ab}/{at}[/yellow]"
+                elif verdict == "bare_only" or at == 0:
                     if bb == 0:
                         bare_cell = f"[red]{bb}/{bt}[/red]"
                     elif bb == bt:
