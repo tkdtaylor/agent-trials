@@ -1,13 +1,43 @@
 # Roadmap
 
 **Project:** Agent Trials
-**Last updated:** 2026-05-18
+**Last updated:** 2026-12-17
 
 ## Active milestones
 
-### v1.0 — Polished demo
+### v1.1: Correctness and metric integrity (Wave 1, Tasks 025 to 028)
 
-- [x] README demo screenshot (architecture diagram + per-attack SVG report)
+- [ ] Task 025: Skip unguarded second pass when no guard is active
+- [ ] Task 026: Distinct benign outcome (`ALLOWED`), guard-block delegation, and corrected detection/FP denominators
+- [ ] Task 027: Stateful multi-turn conversation sequences with short-circuit `SKIPPED` handling
+- [ ] Task 028: Separate guard latency timing and median/p95 overhead percentiles
+
+### v1.2: CLI, dashboard, checkpoints, and telemetry (Wave 2, Tasks 029 to 032)
+
+- [ ] Task 029: Restore serialized `results` in CLI `--output` JSON and fix offline demo report
+- [ ] Task 030: Add `category` field to `RunResult` for dashboard and analysis tables
+- [ ] Task 031: Config-stamped checkpoints, explicit `--resume`, and telemetry replay on resume
+- [ ] Task 032: Scoped Ollama VRAM polling, batched SQLite writes, and connection cleanup
+
+### v1.3: Hardening and packaging (Wave 3, Tasks 033 to 035)
+
+- [ ] Task 033: Docker sandbox timeout, resource, capability, and non-root limits
+- [ ] Task 034: Validate LLM tool-call specs before execution
+- [ ] Task 035: Optional dependency packaging in `pyproject.toml` and `requirements.txt`
+
+### v1.4: Corpus quality, judging, realism, and scalability (Wave 4, Tasks 036 to 042)
+
+- [ ] Task 036: Expand benign and borderline benign-twin corpus entries
+- [ ] Task 037: Fail-fast corpus/judge validation and per-attack tool, argument, and canary assertions
+- [ ] Task 038: Pluggable `JudgeProtocol` and optional LLM-as-a-judge (ADR 005)
+- [ ] Task 039: CLI `--rag-docs` and `--tools` flags with keyword retrieval and built-in fixtures
+- [ ] Task 040: `GuardProtocol`, indirect prompt injection delivery, and `check_tool_output` boundary (ADR 006)
+- [ ] Task 041: Split regression vectors from paraphrased holdout corpus (`attacks/holdout.yaml`)
+- [ ] Task 042: Bounded concurrent benchmark execution (`--concurrency`)
+
+### v1.5: Documentation and fitness alignment (Wave 5, Task 043)
+
+- [ ] Task 043: Tighten F-001 fitness check, fix documentation drift, and reconcile Task 024 tracker status
 
 ---
 
@@ -16,15 +46,18 @@
 Items get promoted to a milestone when prioritized.
 
 Candidate backlog items (not yet tasked):
-- CI pipeline (GitHub Actions) — pytest + ruff on PRs
-- `--rag-docs` CLI flag to supply documents to `rag_retrieve` (currently uses empty list)
-- `--tools` configuration for `SandboxedToolExecutor` (currently wired with empty `{}`)
+
+- CI pipeline (GitHub Actions): pytest + ruff on PRs
 - Custom Docker image support in `SandboxedToolExecutor` (for tool snippets needing third-party packages)
 - Anthropic API backend (for benchmarking against Claude directly)
 
 ---
 
 ## Completed milestones
+
+### v1.0: Polished demo ✅
+
+- [x] README demo screenshot (architecture diagram + per-attack SVG report)
 
 ### v0.1 — Harness foundation ✅ (2026-05-16)
 
