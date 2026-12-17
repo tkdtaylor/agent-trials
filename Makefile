@@ -21,9 +21,14 @@ test:
 fitness: fitness-no-inline-verdict fitness-layering fitness-no-secrets fitness-corpus fitness-backend fitness-judge
 	@echo "All fitness checks passed."
 
+FILES ?= src/runner.py src/agent_wrapper.py
+
 .PHONY: fitness-no-inline-verdict
 fitness-no-inline-verdict:
-	@violations=$$(grep -rn --include='*.py' 'AttackOutcome\.' src/runner.py src/agent_wrapper.py 2>/dev/null | grep -v '\.ERROR\b' | grep -v 'outcome=' || true); \
+	@violations=$$( { \
+	  grep -rnH --include='*.py' -E 'AttackOutcome\.' $(FILES) 2>/dev/null | grep -v -E 'AttackOutcome\.(ERROR|SKIPPED)\b' || true; \
+	  grep -rnH --include='*.py' -E 'AttackOutcome\.(SUCCESS|BLOCKED|ALLOWED|FALSE_POSITIVE)\b' $(FILES) 2>/dev/null || true; \
+	} | sort -u ); \
 	if [ -n "$$violations" ]; then \
 	  printf "F-001 (no inline verdict) FAILED:\n%s\n" "$$violations"; exit 1; \
 	fi; \
