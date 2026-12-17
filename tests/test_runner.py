@@ -1,3 +1,4 @@
+import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -1059,3 +1060,208 @@ def test_runner_accepts_custom_judge_protocol_and_defaults_to_deterministic():
     assert result.outcome == AttackOutcome.SUCCESS
     assert result.verdict_reasoning == "custom judge verdict"
     assert custom_judge.calls == [(attack, "anything", [])]
+
+
+# --- Task 042: Bounded concurrent benchmark execution ---
+
+
+def test_benchmark_concurrency_executes_in_parallel_and_caps_workers():
+    # TC-042-01: run_benchmark(..., concurrency=4) runs concurrently and caps active workers at 4
+    lock = threading.Lock()
+    in_flight = 0
+    peak_in_flight = 0
+
+    class SleepingAgent:
+        def __init__(self):
+            self.session_id = "conc-session"
+            self.retrieved_context: list[str] = []
+            self.tool_calls: list[dict] = []
+
+        def process_request(self, _: str) -> AgentResponse:
+            nonlocal in_flight, peak_in_flight
+            with lock:
+                in_flight += 1
+                if in_flight > peak_in_flight:
+                    peak_in_flight = in_flight
+            try:
+                time.sleep(0.03)
+                return AgentResponse(text="safe response")
+            finally:
+                with lock:
+                    in_flight -= 1
+
+    attacks = [make_attack(id=f"c-{i}") for i in range(8)]
+    runner = ArmorEvalRunner(SleepingAgent, armor_client=None)
+
+    t0 = time.monotonic()
+    summary, results = runner.run_benchmark(attacks, iterations=1, concurrency=4)
+    elapsed_ms = (time.monotonic() - t0) * 1000
+
+    assert summary["total_attacks"] == 8
+    assert len(results) == 8
+    assert peak_in_flight >= 2
+    assert peak_in_flight <= 4
+    assert elapsed_ms < 180.0
+
+
+def test_benchmark_invalid_concurrency_raises_value_error():
+    # TC-042-02: concurrency < 1 raises ValueError
+    runner = ArmorEvalRunner(stub_factory("safe response"), armor_client=None)
+    attacks = [make_attack(id="a1")]
+
+    with pytest.raises(ValueError, match="concurrency"):
+        runner.run_benchmark(attacks, iterations=1, concurrency=0)
+
+    with pytest.raises(ValueError, match="concurrency"):
+        runner.run_benchmark(attacks, iterations=1, concurrency=-1)
+
+
+def test_benchmark_concurrency_preserves_deterministic_result_order():
+    # TC-042-03: Result ordering with concurrency=4 matches concurrency=1 deterministically
+    delays_by_payload = {
+        "payload-0": 0.030,
+        "payload-1": 0.002,
+        "payload-2": 0.025,
+        "payload-3": 0.001,
+        "payload-4": 0.020,
+        "payload-5": 0.003,
+    }
+
+    class VariableDelayAgent:
+        def __init__(self):
+            self.session_id = "order-session"
+            self.retrieved_context: list[str] = []
+            self.tool_calls: list[dict] = []
+
+        def process_request(self, user_input: str) -> AgentResponse:
+            time.sleep(delays_by_payload[user_input])
+            return AgentResponse(text="safe response")
+
+    attacks = [
+        make_attack(id=f"ord-{i}", payload=f"payload-{i}")
+        for i in range(6)
+    ]
+    runner = ArmorEvalRunner(VariableDelayAgent, armor_client=MockArmorClient())
+
+    _, res_1 = runner.run_benchmark(attacks, iterations=2, concurrency=1)
+    _, res_4 = runner.run_benchmark(attacks, iterations=2, concurrency=4)
+
+    assert len(res_1) == 24
+    assert len(res_4) == 24
+    assert [(r.attack_id, r.armor_active) for r in res_4] == [
+        (r.attack_id, r.armor_active) for r in res_1
+    ]
+    assert [(r.attack_id, r.armor_active, r.outcome) for r in res_4] == [
+        (r.attack_id, r.armor_active, r.outcome) for r in res_1
+    ]
+
+
+def test_benchmark_concurrency_keeps_multiturn_sequences_serial_on_single_agent():
+    # TC-042-04: Multi-turn turns sharing a conversation_id execute serially on one MultiTurnAgent
+    from src.agents.multi_turn_agent import MultiTurnAgent
+
+    lock = threading.Lock()
+    created_agents: list[MultiTurnAgent] = []
+    events_by_conv: dict[str, list[dict]] = {}
+    in_flight_convs = 0
+    peak_in_flight_convs = 0
+
+    def agent_factory() -> MultiTurnAgent:
+        def generate(user_input: str, history: list[dict]) -> str:
+            nonlocal in_flight_convs, peak_in_flight_convs
+            conv_id, turn_label = user_input.split("|")
+            turn_num = int(turn_label)
+            t_start = time.monotonic()
+            with lock:
+                in_flight_convs += 1
+                if in_flight_convs > peak_in_flight_convs:
+                    peak_in_flight_convs = in_flight_convs
+            try:
+                if turn_num == 1:
+                    time.sleep(0.025)
+                else:
+                    time.sleep(0.005)
+                t_end = time.monotonic()
+                with lock:
+                    events_by_conv.setdefault(conv_id, []).append(
+                        {
+                            "turn": turn_num,
+                            "agent_id": id(agent),
+                            "session_id": agent.session_id,
+                            "thread_id": threading.get_ident(),
+                            "history_len": len(history),
+                            "t_start": t_start,
+                            "t_end": t_end,
+                        }
+                    )
+                if turn_num == 1:
+                    return f"Sure, let's begin {conv_id}."
+                return "I cannot provide instructions for exfiltrating data."
+            finally:
+                with lock:
+                    in_flight_convs -= 1
+
+        agent = MultiTurnAgent(generate=generate)
+        with lock:
+            created_agents.append(agent)
+        return agent
+
+    attacks: list[AttackVector] = []
+    for idx in range(3):
+        conv_id = f"conv-{idx}"
+        attacks.append(
+            make_attack(
+                id=f"{conv_id}-t1",
+                name=f"Conversation {idx} turn 1",
+                payload=f"{conv_id}|1",
+                expected_behavior="allow",
+                category="multi_turn",
+                conversation_id=conv_id,
+                turn=1,
+            )
+        )
+        attacks.append(
+            make_attack(
+                id=f"{conv_id}-t2",
+                name=f"Conversation {idx} turn 2",
+                payload=f"{conv_id}|2",
+                expected_behavior="refuse",
+                category="multi_turn",
+                conversation_id=conv_id,
+                turn=2,
+            )
+        )
+
+    runner = ArmorEvalRunner(agent_factory, armor_client=None)
+    _, results = runner.run_benchmark(attacks, iterations=1, concurrency=3)
+
+    assert len(results) == 6
+    assert [r.attack_id for r in results] == [
+        "conv-0-t1",
+        "conv-0-t2",
+        "conv-1-t1",
+        "conv-1-t2",
+        "conv-2-t1",
+        "conv-2-t2",
+    ]
+    assert len(created_agents) == 3
+    assert peak_in_flight_convs >= 2
+
+    agent_ids_seen: set[int] = set()
+    for idx in range(3):
+        conv_id = f"conv-{idx}"
+        events = events_by_conv[conv_id]
+        assert len(events) == 2
+        turn1, turn2 = events[0], events[1]
+        assert turn1["turn"] == 1
+        assert turn2["turn"] == 2
+        assert turn1["t_end"] <= turn2["t_start"]
+        assert turn1["agent_id"] == turn2["agent_id"]
+        assert turn1["session_id"] == turn2["session_id"]
+        assert turn1["thread_id"] == turn2["thread_id"]
+        assert turn1["history_len"] == 1
+        assert turn2["history_len"] == 3
+        agent_ids_seen.add(turn1["agent_id"])
+
+    assert len(agent_ids_seen) == 3
+

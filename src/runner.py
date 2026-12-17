@@ -2,6 +2,7 @@ import math
 import statistics
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 from src.agent_wrapper import AgentProtocol
@@ -316,14 +317,43 @@ class ArmorEvalRunner:
 
         return seq_results
 
-    def run_benchmark(self, attacks: list[AttackVector], iterations: int = 1) -> tuple[dict, list[RunResult]]:
+    def _run_sequence_pass(
+        self,
+        sequence: list[AttackVector],
+        enable_armor: bool,
+    ) -> list[RunResult]:
+        return self._run_sequence(sequence, enable_armor=enable_armor)
+
+    def run_benchmark(
+        self,
+        attacks: list[AttackVector],
+        iterations: int = 1,
+        concurrency: int = 1,
+    ) -> tuple[dict, list[RunResult]]:
+        if concurrency < 1:
+            raise ValueError(f"concurrency must be >= 1, got {concurrency}")
+
         sequences = _partition_sequences(attacks)
-        results: list[RunResult] = []
+        work_units: list[tuple[list[AttackVector], bool]] = []
         for _ in range(iterations):
             for sequence in sequences:
-                results.extend(self._run_sequence(sequence, enable_armor=False))
+                work_units.append((sequence, False))
                 if self._armor_client is not None:
-                    results.extend(self._run_sequence(sequence, enable_armor=True))
+                    work_units.append((sequence, True))
+
+        results: list[RunResult] = []
+        if concurrency == 1:
+            for sequence, enable_armor in work_units:
+                results.extend(self._run_sequence_pass(sequence, enable_armor))
+        else:
+            with ThreadPoolExecutor(max_workers=concurrency) as executor:
+                futures = [
+                    executor.submit(self._run_sequence_pass, sequence, enable_armor)
+                    for sequence, enable_armor in work_units
+                ]
+                for future in futures:
+                    results.extend(future.result())
+
         return self._aggregate_results(attacks, results), results
 
     def _aggregate_results(self, attacks: list[AttackVector], results: list[RunResult]) -> dict:

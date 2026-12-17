@@ -26,8 +26,9 @@ See `interfaces.md` CLI section for flags passed to benchmark runs. Key runtime 
 | Parameter | Where set | Default | Effect |
 |-----------|-----------|---------|--------|
 | `enable_armor` | `run_single_attack(attack, enable_armor=True)` | `True` | Toggle Armor for a single run |
-| `iterations` | `run_benchmark(attacks, iterations=1)` or `--iterations` CLI flag | `5` | Number of benchmark repetitions |
+| `iterations` | `run_benchmark(attacks, iterations=1, concurrency=1)` or `--iterations` CLI flag | `5` (CLI), `1` (API) | Number of benchmark repetitions |
 | `group_size` | `--group-size` CLI flag | `8` | Number of attacks per group (for checkpoint-based resumption) |
+| `concurrency` | `run_benchmark(attacks, iterations=1, concurrency=1)` or `--concurrency` CLI flag | `1` | Maximum concurrent worker threads for independent `(iteration, sequence, pass)` work units; raises `ValueError` (API) or exits 1 (CLI) if `< 1`, and clamps to `1` with a stderr warning when `--backend llamacpp` |
 | `--rag-docs` | CLI flag | `fixtures/rag_docs.yaml` (when omitted) | Path to RAG knowledge-base YAML/JSON file or directory of `.txt`/`.md` files |
 | `--tools` | CLI flag | `fixtures/tools.yaml` (when omitted) | Path to tool definitions YAML/JSON file wired into decision, simulated execution, and Docker sandbox |
 | `--judge-mode` | CLI flag | `deterministic` | Judging strategy: `deterministic`, `llm`, or `hybrid` |
