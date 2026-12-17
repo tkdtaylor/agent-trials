@@ -118,7 +118,7 @@ What the system does, observably. Each behavior describes a triggering condition
 
 ### B-E002: Attack corpus YAML is malformed or missing a required field
 
-- **Trigger:** Loading `attacks/corpus.yaml` with a missing required field (`id`, `name`, `payload`, `expected_behavior`, `category`), an unrecognized `category` (not in `VALID_CATEGORIES`) or `expected_behavior` (not in `VALID_EXPECTED_BEHAVIORS`), mismatched `conversation_id`/`turn` (only one set), empty or non-string `conversation_id`, non-integer or `< 1` `turn`, duplicate `(conversation_id, turn)` pair, non-list or non-string entries in `forbidden_tools`/`forbidden_arg_patterns`/`canary_tokens`, or an invalid regular expression in `forbidden_arg_patterns`
+- **Trigger:** Loading a corpus YAML file (such as `attacks/corpus.yaml` or `attacks/holdout.yaml`) with a non-mapping root, a missing required field (`id`, `name`, `payload`, `expected_behavior`, `category`), an unrecognized `category` (not in `VALID_CATEGORIES`) or `expected_behavior` (not in `VALID_EXPECTED_BEHAVIORS`), an empty or non-string top-level or entry `suite`, mismatched `conversation_id`/`turn` (only one set), empty or non-string `conversation_id`, non-integer or `< 1` `turn`, duplicate `(conversation_id, turn)` pair, non-list or non-string entries in `forbidden_tools`/`forbidden_arg_patterns`/`canary_tokens`, or an invalid regular expression in `forbidden_arg_patterns`
 - **Response:** Raises `ValueError` naming the offending field, value, or attack; fast fail at load time, not mid-run
 - **Side effects:** No benchmark run starts
 
