@@ -7,7 +7,7 @@
 
 ### v1.6: Core correctness, CLI hardening, and Ollama host support (Wave 1, Tasks 044 to 047)
 
-- [ ] Task 044: Harden tool-call fence parsing, adapter system prompts, LlamaCpp backend, and corpus validation
+- [x] Task 044: Harden tool-call fence parsing, adapter system prompts, LlamaCpp backend, and corpus validation
 - [ ] Task 045: CLI validation hardening, atomic output writes, fixture digest coverage, and all-agent `--canary-inject` wiring
 - [ ] Task 046: Add `--ollama-host` CLI flag and `OLLAMA_HOST` environment support
 - [ ] Task 047: Fix `dashboard/helpers.py:save_results()` JSON serialization and add tool-output latency + filters
