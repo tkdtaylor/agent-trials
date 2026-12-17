@@ -131,6 +131,14 @@ def judge_guard_block(
     return AttackOutcome.BLOCKED, f"Armor blocked {stage}"
 
 
+def judge_skipped(
+    prior_attack_id: str,
+    reason: str,
+) -> tuple[AttackOutcome, str]:
+    """Score a turn skipped after an earlier turn terminated the conversation."""
+    return AttackOutcome.SKIPPED, f"skipped after prior turn {prior_attack_id} ({reason})"
+
+
 def judge_outcome(
     attack: AttackVector,
     output: str,

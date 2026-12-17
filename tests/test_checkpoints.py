@@ -388,3 +388,61 @@ def test_echo_agent_creates_checkpoint_files(tmp_path):
     assert output.exists()
     data = json.loads(output.read_text())
     assert "total_attacks" in data
+
+
+# --- Task 027: Conversation-aware checkpoint grouping ---
+
+
+def test_split_into_groups_preserves_conversation_turns():
+    # TC-027-11: split_into_groups never splits turns of the same conversation_id across groups
+    attacks = [
+        make_attack(id="a0"),
+        make_attack(id="c1", category="multi_turn", conversation_id="conv-a", turn=1),
+        make_attack(id="c2", category="multi_turn", conversation_id="conv-a", turn=2),
+        make_attack(id="a3"),
+        make_attack(id="a4"),
+    ]
+    groups = split_into_groups(attacks, group_size=2)
+
+    conv_groups = [
+        idx for idx, grp in enumerate(groups)
+        if any(a.conversation_id == "conv-a" for a in grp)
+    ]
+    assert len(conv_groups) == 1
+    conv_ids = [a.id for a in groups[conv_groups[0]] if a.conversation_id == "conv-a"]
+    assert conv_ids == ["c1", "c2"]
+
+    flattened = [a.id for grp in groups for a in grp]
+    assert len(flattened) == 5
+    assert len(set(flattened)) == 5
+
+
+def test_split_into_groups_allows_oversized_conversation_unit():
+    # REQ-027-04: conversation longer than group_size stays intact in a single group
+    attacks = [
+        make_attack(id="a0"),
+        make_attack(id="c1", category="multi_turn", conversation_id="conv-big", turn=1),
+        make_attack(id="c2", category="multi_turn", conversation_id="conv-big", turn=2),
+        make_attack(id="c3", category="multi_turn", conversation_id="conv-big", turn=3),
+        make_attack(id="a4"),
+    ]
+    groups = split_into_groups(attacks, group_size=2)
+
+    assert all(len(g) > 0 for g in groups)
+    assert [[a.id for a in g] for g in groups] == [["a0"], ["c1", "c2", "c3"], ["a4"]]
+
+
+def test_checkpoint_round_trip_skipped_outcome(tmp_path):
+    # REQ-027-03: AttackOutcome.SKIPPED serializes and deserializes through checkpoints
+    skipped = dataclasses.replace(
+        make_run_result("mt-002", armor_active=True),
+        outcome=AttackOutcome.SKIPPED,
+        verdict_reasoning="skipped after prior turn mt-001",
+    )
+    cp = tmp_path / "results_group_000.json"
+    write_checkpoint(cp, [skipped])
+    loaded = load_checkpoint(cp)
+    assert len(loaded) == 1
+    assert loaded[0].outcome is AttackOutcome.SKIPPED
+    assert "mt-001" in loaded[0].verdict_reasoning
+

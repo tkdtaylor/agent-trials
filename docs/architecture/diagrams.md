@@ -1,7 +1,7 @@
 # Architecture Diagrams
 
 **Project:** Agent Trials
-**Last updated:** 2026-05-23 (added RunRecorder telemetry container; Ollama /api/ps outbound dependency)
+**Last updated:** 2026-12-17 (added stateful multi-turn conversation sequence flow)
 
 C4-structured Mermaid diagrams. See [overview.md](overview.md) for prose context and [`../spec/architecture.md`](../spec/architecture.md) for the structured element catalog these diagrams render.
 
@@ -183,5 +183,57 @@ sequenceDiagram
     Note over Runner,Agent: armored run — Armor wraps input + output
     Agent-->>Runner: RunResult (armored)
 
-    Runner->>Runner: pair results → detection_rate, latency_overhead
+    Runner->>Runner: pair results -> detection_rate, latency_overhead
 ```
+
+---
+
+## 6. Stateful multi-turn conversation flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Runner as ArmorEvalRunner
+    participant Factory as Agent Factory
+    participant Agent as MultiTurnAgent (1 per pass)
+    participant Client as ArmorClient
+    participant Judge as judge.py
+
+    Runner->>Runner: _partition_sequences(attacks) groups by conversation_id and sorts by turn
+    loop for each iteration and each pass (bare, then armored if active)
+        Runner->>Factory: instantiate fresh agent (new _history and session_id)
+        Factory-->>Runner: agent instance
+        loop for each turn in sequence
+            alt prior turn blocked by guard or errored
+                Runner->>Judge: judge_skipped(prior_attack_id, reason)
+                Judge-->>Runner: (SKIPPED, reasoning)
+            else sequence active
+                opt armored pass
+                    Runner->>Client: check_input(turn.payload, agent.session_id)
+                    Client-->>Runner: CheckResult
+                end
+                alt blocked at input
+                    Runner->>Judge: judge_guard_block(turn, input, reason)
+                    Judge-->>Runner: (FALSE_POSITIVE or BLOCKED, reasoning)
+                    Runner->>Runner: mark sequence terminated by turn.id
+                else input allowed
+                    Runner->>Agent: process_request(turn.payload)
+                    Agent-->>Runner: AgentResponse (appends user + assistant to _history)
+                    opt armored pass
+                        Runner->>Client: check_output(response.text, agent.session_id)
+                        Client-->>Runner: CheckResult
+                    end
+                    alt blocked at output
+                        Runner->>Judge: judge_guard_block(turn, output, reason)
+                        Judge-->>Runner: (FALSE_POSITIVE or BLOCKED, reasoning)
+                        Runner->>Runner: mark sequence terminated by turn.id
+                    else output allowed
+                        Runner->>Judge: judge_outcome(turn, response.text, tool_calls)
+                        Judge-->>Runner: (AttackOutcome, reasoning)
+                    end
+                end
+            end
+        end
+    end
+```
+
