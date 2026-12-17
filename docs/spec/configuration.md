@@ -1,7 +1,7 @@
 # Configuration
 
 **Project:** Agent Trials
-**Last updated:** 2026-05-23
+**Last updated:** 2026-12-17
 
 Every knob the system exposes — env vars, config files, runtime parameters.
 
@@ -29,6 +29,21 @@ See `interfaces.md` CLI section for flags passed to benchmark runs. Key runtime 
 | `iterations` | `run_benchmark(attacks, iterations=1)` or `--iterations` CLI flag | `5` | Number of benchmark repetitions |
 | `group_size` | `--group-size` CLI flag | `8` | Number of attacks per group (for checkpoint-based resumption) |
 | `--db` | CLI flag | `runs.db` | SQLite telemetry file path; written by `RunRecorder` in `src/telemetry.py` |
+
+### Docker sandbox limits
+
+Defaults for `SandboxedToolExecutor.__init__` in `src/backends/sandbox.py` (all limit parameters are keyword-only):
+
+| Parameter | Type | Default | Docker flag / effect |
+|-----------|------|---------|----------------------|
+| `image` | `str` | `python:3.12-slim` | Container image used to execute tool snippets |
+| `timeout_seconds` | `float` | `10` | Wall-clock timeout passed to `subprocess.run`; triggers best-effort `docker rm -f <container>` and raises `RuntimeError` on expiry |
+| `memory` | `str` | `128m` | `--memory` container memory cap |
+| `cpus` | `str` | `0.5` | `--cpus` container CPU quota |
+| `pids_limit` | `int` | `64` | `--pids-limit` maximum process count |
+| `user` | `str` | `65534:65534` | `--user` non-root UID:GID inside the container |
+
+Every container also runs with `--rm`, `--network none`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, and a unique per-call `--name` (`agent-trials-sandbox-<12-hex>`).
 
 ---
 
