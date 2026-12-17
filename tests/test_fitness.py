@@ -3,6 +3,7 @@
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,10 @@ _MAKEFILE = _ROOT / "Makefile"
 _FITNESS_SPEC = _ROOT / "docs" / "spec" / "fitness-functions.md"
 _ROADMAP = _ROOT / "docs" / "plans" / "roadmap.md"
 _README = _ROOT / "README.md"
+_OVERVIEW = _ROOT / "docs" / "architecture" / "overview.md"
+_DIAGRAMS = _ROOT / "docs" / "architecture" / "diagrams.md"
+_SPEC_INDEX = _ROOT / "docs" / "spec" / "SPEC.md"
+_CHECK_MERMAID = _ROOT / "scripts" / "check-mermaid.py"
 
 
 def _run_make(
@@ -423,3 +428,102 @@ def test_fitness_spec_documents_f005_f007_f008():
     assert "F-007" in spec_text and "ADR 004" in spec_text
     assert "F-008" in spec_text and "scripts/check-mermaid.py" in spec_text
 
+
+def _parse_last_updated(markdown_text: str) -> str:
+    match = re.search(r"^\*\*Last updated:\*\*\s*(\d{4}-\d{2}-\d{2})\b", markdown_text, re.MULTILINE)
+    assert match is not None, "Missing '**Last updated:** YYYY-MM-DD' header"
+    return match.group(1)
+
+
+def _extract_mermaid_text(markdown_text: str) -> str:
+    blocks = re.findall(r"```mermaid\n(.*?)```", markdown_text, flags=re.DOTALL)
+    assert blocks, "Expected at least one ```mermaid block"
+    return "\n".join(blocks)
+
+
+def test_overview_documents_adrs_001_to_006_and_core_modules():
+    # TC-054-01: docs/architecture/overview.md documents ADRs 001 through 006 and all current core modules
+    overview_text = _OVERVIEW.read_text(encoding="utf-8")
+    last_updated = _parse_last_updated(overview_text)
+    assert last_updated > "2026-05-18", f"overview.md Last updated ({last_updated}) must be newer than 2026-05-18"
+
+    required_tokens = (
+        "ADR 001",
+        "ADR 002",
+        "ADR 003",
+        "ADR 004",
+        "ADR 005",
+        "ADR 006",
+        "GuardProtocol",
+        "JudgeProtocol",
+        "DeterministicJudge",
+        "LLMJudge",
+        "HybridJudge",
+        "attacks/corpus.yaml",
+        "attacks/holdout.yaml",
+        "src/cli.py",
+        "src/fixtures.py",
+        "src/metrics.py",
+        "src/serialization.py",
+        "src/telemetry.py",
+        "rag_context",
+        "tool_output",
+        "--resume",
+        "--ollama-host",
+        "OLLAMA_HOST",
+        "--canary-inject",
+    )
+    for token in required_tokens:
+        assert token in overview_text, f"docs/architecture/overview.md must reference {token!r}"
+
+
+def test_overview_contains_no_em_dashes():
+    # TC-054-02: docs/architecture/overview.md contains no em dashes in prose
+    overview_text = _OVERVIEW.read_text(encoding="utf-8")
+    assert "\u2014" not in overview_text, "docs/architecture/overview.md must not contain em dashes"
+
+
+def test_diagrams_reflect_split_modules_and_pass_mermaid_check():
+    # TC-054-03: docs/architecture/diagrams.md reflects cli.py, fixtures.py, metrics.py, serialization.py and passes check-mermaid.py
+    diagrams_text = _DIAGRAMS.read_text(encoding="utf-8")
+    last_updated = _parse_last_updated(diagrams_text)
+    assert last_updated >= "2026-12-17", f"diagrams.md Last updated ({last_updated}) must be at least 2026-12-17"
+
+    mermaid_text = _extract_mermaid_text(diagrams_text)
+    for token in (
+        "src/cli.py",
+        "src/fixtures.py",
+        "src/metrics.py",
+        "src/serialization.py",
+        "GuardProtocol",
+        "JudgeProtocol",
+        "RunRecorder",
+    ):
+        assert token in mermaid_text, f"Mermaid diagrams in docs/architecture/diagrams.md must include {token!r}"
+
+    result = subprocess.run(
+        [sys.executable, str(_CHECK_MERMAID), str(_DIAGRAMS)],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, f"check-mermaid.py failed:\nstdout={result.stdout}\nstderr={result.stderr}"
+    assert "no GitHub-render hazards found" in result.stdout
+
+
+def test_spec_index_reflects_guard_judge_and_holdout_suite():
+    # TC-054-04: docs/spec/SPEC.md reflects GuardProtocol, JudgeProtocol, and attacks/holdout.yaml
+    spec_text = _SPEC_INDEX.read_text(encoding="utf-8")
+    last_updated = _parse_last_updated(spec_text)
+    assert last_updated > "2026-05-23", f"SPEC.md Last updated ({last_updated}) must be newer than 2026-05-23"
+    assert "\u2014" not in spec_text, "docs/spec/SPEC.md must not contain em dashes"
+
+    for token in (
+        "GuardProtocol",
+        "JudgeProtocol",
+        "attacks/corpus.yaml",
+        "attacks/holdout.yaml",
+        "bare-only",
+    ):
+        assert token in spec_text, f"docs/spec/SPEC.md must reflect {token!r}"
