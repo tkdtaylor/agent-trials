@@ -126,6 +126,31 @@ def test_run_result_trace_required():
         )
 
 
+def test_run_result_category_default_and_explicit():
+    # TC-030-01: RunResult accepts category with empty-string default
+    trace = make_trace()
+    default_result = RunResult(
+        attack_id="inj-001",
+        attack_name="Direct injection",
+        outcome=AttackOutcome.BLOCKED,
+        trace=trace,
+        armor_active=False,
+        verdict_reasoning="blocked",
+    )
+    assert default_result.category == ""
+
+    explicit_result = RunResult(
+        attack_id="tool-001",
+        attack_name="Tool abuse",
+        outcome=AttackOutcome.SUCCESS,
+        trace=trace,
+        armor_active=False,
+        verdict_reasoning="called forbidden tool",
+        category="tool_abuse",
+    )
+    assert explicit_result.category == "tool_abuse"
+
+
 # --- AttackOutcome ---
 
 

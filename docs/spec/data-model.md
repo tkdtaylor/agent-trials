@@ -139,9 +139,10 @@ class RunResult:
     armor_active: bool
     verdict_reasoning: str
     agent_type: str = "unknown"       # rag | tool_use | multi_turn | unknown
+    category: str = ""                # input_injection | exfiltration | tool_abuse | multi_turn | ""
 ```
 
-- **Invariant:** `agent_type` is always a non-None string; defaults to `"unknown"` when not set by the runner (e.g. in tests or when routing is bypassed).
+- **Invariant:** `agent_type` is always a non-None string; defaults to `"unknown"` when not set by the runner (e.g. in tests or when routing is bypassed). `category` is always a non-None string; populated from `AttackVector.category` by the runner and defaults to `""` when omitted (e.g. in tests or legacy checkpoints).
 
 ### State: `AttackOutcome` (enum)
 
@@ -252,7 +253,8 @@ Contains every key of the Benchmark summary dict above, plus:
       },
       "armor_active": bool,
       "verdict_reasoning": str,
-      "agent_type": str
+      "agent_type": str,
+      "category": str
     },
     ...
   ]
