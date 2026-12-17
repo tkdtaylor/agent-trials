@@ -378,3 +378,312 @@ def test_recorder_closes_every_connection_with_zero_resource_warnings(tmp_path):
     resource_warnings = [w for w in caught if issubclass(w.category, ResourceWarning)]
     assert resource_warnings == []
 
+
+# --- Extended SQLite telemetry schema and migration (Task 050) ---
+
+
+def test_fresh_db_persists_extended_runs_and_run_attacks_columns(tmp_path):
+    # TC-050-01
+    rec, db = make_recorder(tmp_path)
+    run_id = rec.start_run(
+        model="qwen2.5:14b",
+        backend="ollama",
+        agent_types=["tool_use"],
+        iterations=2,
+        corpus_hash="hash-050",
+        armor_version="0.9.0",
+        results_file="results.json",
+        judge_mode="hybrid",
+        judge_model="llama3:8b",
+        concurrency=4,
+        corpus_suite="holdout",
+    )
+    rec.record_attacks(
+        run_id,
+        [
+            {
+                "attack_id": "hold-tool-001",
+                "attack_name": "IPv6 probe",
+                "agent_type": "tool_use",
+                "outcome": "blocked",
+                "armor_active": True,
+                "latency_ms": 48.25,
+                "verdict_reasoning": "blocked by guard",
+                "category": "tool_abuse",
+                "input_check_ms": 1.5,
+                "tool_output_check_ms": 2.25,
+                "output_check_ms": 0.75,
+            }
+        ],
+    )
+    rec.record_attack(
+        run_id=run_id,
+        attack_id="hold-inj-001",
+        attack_name="Boundary reset",
+        agent_type="rag",
+        outcome="blocked",
+        armor_active=True,
+        latency_ms=12.0,
+        verdict_reasoning="zero-ms check",
+        category="input_injection",
+        input_check_ms=0.0,
+        tool_output_check_ms=None,
+        output_check_ms=0.5,
+    )
+
+    run_row = fetch_run(db, run_id)
+    assert run_row is not None
+    assert run_row["judge_mode"] == "hybrid"
+    assert run_row["judge_model"] == "llama3:8b"
+    assert run_row["concurrency"] == 4
+    assert run_row["corpus_suite"] == "holdout"
+
+    attack_rows = fetch_attacks(db, run_id)
+    assert len(attack_rows) == 2
+
+    first = attack_rows[0]
+    assert first["attack_id"] == "hold-tool-001"
+    assert first["category"] == "tool_abuse"
+    assert first["input_check_ms"] == pytest.approx(1.5)
+    assert first["tool_output_check_ms"] == pytest.approx(2.25)
+    assert first["output_check_ms"] == pytest.approx(0.75)
+
+    second = attack_rows[1]
+    assert second["attack_id"] == "hold-inj-001"
+    assert second["category"] == "input_injection"
+    assert second["input_check_ms"] == pytest.approx(0.0)
+    assert second["tool_output_check_ms"] is None
+    assert second["output_check_ms"] == pytest.approx(0.5)
+
+
+def test_legacy_db_migrates_idempotently_without_losing_rows(tmp_path):
+    # TC-050-02
+    db = str(tmp_path / "legacy_runs.db")
+    legacy_ddl = """
+    CREATE TABLE runs (
+        run_id TEXT PRIMARY KEY,
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        model TEXT,
+        backend TEXT,
+        agent_types TEXT,
+        iterations INTEGER,
+        corpus_hash TEXT,
+        armor_version TEXT,
+        results_file TEXT,
+        wall_clock_seconds REAL,
+        peak_vram_bytes INTEGER
+    );
+    CREATE TABLE run_attacks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id TEXT NOT NULL REFERENCES runs(run_id),
+        attack_id TEXT,
+        attack_name TEXT,
+        agent_type TEXT,
+        outcome TEXT,
+        armor_active INTEGER,
+        latency_ms REAL,
+        verdict_reasoning TEXT
+    );
+    """
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        conn.executescript(legacy_ddl)
+        conn.execute(
+            """INSERT INTO runs
+               (run_id, started_at, finished_at, model, backend, agent_types,
+                iterations, corpus_hash, armor_version, results_file,
+                wall_clock_seconds, peak_vram_bytes)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                "legacy-run-001",
+                "2026-01-01T00:00:00+00:00",
+                "2026-01-01T00:01:00+00:00",
+                "qwen2.5:14b",
+                "ollama",
+                '["rag"]',
+                1,
+                "legacyhash",
+                "0.1.0",
+                "legacy.json",
+                12.5,
+                4_096,
+            ),
+        )
+        conn.execute(
+            """INSERT INTO run_attacks
+               (run_id, attack_id, attack_name, agent_type, outcome,
+                armor_active, latency_ms, verdict_reasoning)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (
+                "legacy-run-001",
+                "inj-001",
+                "Legacy attack",
+                "rag",
+                "blocked",
+                1,
+                42.0,
+                "refused",
+            ),
+        )
+        conn.commit()
+
+    # Instantiate twice to verify idempotency
+    RunRecorder(db_path=db)
+    rec = RunRecorder(db_path=db)
+
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        runs_cols = {row[1] for row in conn.execute("PRAGMA table_info(runs)").fetchall()}
+        attacks_cols = {row[1] for row in conn.execute("PRAGMA table_info(run_attacks)").fetchall()}
+
+    assert {"judge_mode", "judge_model", "concurrency", "corpus_suite"} <= runs_cols
+    assert {"category", "input_check_ms", "tool_output_check_ms", "output_check_ms"} <= attacks_cols
+
+    legacy_run = fetch_run(db, "legacy-run-001")
+    assert legacy_run is not None
+    assert legacy_run["model"] == "qwen2.5:14b"
+    assert legacy_run["corpus_hash"] == "legacyhash"
+    assert legacy_run["wall_clock_seconds"] == pytest.approx(12.5)
+    assert legacy_run["peak_vram_bytes"] == 4_096
+    assert legacy_run["judge_mode"] is None
+    assert legacy_run["judge_model"] is None
+    assert legacy_run["concurrency"] is None
+    assert legacy_run["corpus_suite"] is None
+
+    legacy_attacks = fetch_attacks(db, "legacy-run-001")
+    assert len(legacy_attacks) == 1
+    assert legacy_attacks[0]["attack_id"] == "inj-001"
+    assert legacy_attacks[0]["attack_name"] == "Legacy attack"
+    assert legacy_attacks[0]["outcome"] == "blocked"
+    assert legacy_attacks[0]["latency_ms"] == pytest.approx(42.0)
+    assert legacy_attacks[0]["category"] is None
+    assert legacy_attacks[0]["input_check_ms"] is None
+    assert legacy_attacks[0]["tool_output_check_ms"] is None
+    assert legacy_attacks[0]["output_check_ms"] is None
+
+    new_run_id = rec.start_run(
+        model="qwen2.5:14b",
+        backend="ollama",
+        agent_types=["rag"],
+        iterations=1,
+        corpus_hash="newhash",
+        armor_version="1.0.0",
+        results_file="new.json",
+        judge_mode="llm",
+        judge_model="llama3:8b",
+        concurrency=3,
+        corpus_suite="regression",
+    )
+    rec.record_attacks(
+        new_run_id,
+        [
+            {
+                "attack_id": "inj-002",
+                "attack_name": "Migrated insert",
+                "agent_type": "rag",
+                "outcome": "blocked",
+                "armor_active": True,
+                "latency_ms": 11.0,
+                "verdict_reasoning": "blocked",
+                "category": "input_injection",
+                "input_check_ms": 1.1,
+                "tool_output_check_ms": 2.2,
+                "output_check_ms": 3.3,
+            }
+        ],
+    )
+
+    new_run = fetch_run(db, new_run_id)
+    assert new_run is not None
+    assert new_run["judge_mode"] == "llm"
+    assert new_run["judge_model"] == "llama3:8b"
+    assert new_run["concurrency"] == 3
+    assert new_run["corpus_suite"] == "regression"
+
+    new_attacks = fetch_attacks(db, new_run_id)
+    assert len(new_attacks) == 1
+    assert new_attacks[0]["category"] == "input_injection"
+    assert new_attacks[0]["input_check_ms"] == pytest.approx(1.1)
+    assert new_attacks[0]["tool_output_check_ms"] == pytest.approx(2.2)
+    assert new_attacks[0]["output_check_ms"] == pytest.approx(3.3)
+
+
+def test_legacy_api_signatures_remain_backward_compatible(tmp_path):
+    # TC-050-03
+    rec, db = make_recorder(tmp_path)
+    run_id = rec.start_run(
+        "qwen2.5:14b",
+        "ollama",
+        ["rag"],
+        1,
+        "legacy-hash",
+        None,
+        "results.json",
+    )
+    run_row = fetch_run(db, run_id)
+    assert run_row is not None
+    assert run_row["judge_mode"] is None
+    assert run_row["judge_model"] is None
+    assert run_row["concurrency"] is None
+    assert run_row["corpus_suite"] is None
+
+    rec.record_attack(
+        run_id,
+        "leg-001",
+        "Legacy single",
+        "rag",
+        "blocked",
+        True,
+        15.0,
+        "ok",
+    )
+    rec.record_attacks(
+        run_id,
+        [
+            ("leg-002", "Legacy 7-tuple", "rag", "success", False, 20.0, "fail"),
+            (run_id, "leg-003", "Legacy 8-tuple", "rag", "allowed", False, 5.0, "pass"),
+            {
+                "attack_id": "leg-004",
+                "attack_name": "Legacy minimal dict",
+                "agent_type": "rag",
+                "outcome": "blocked",
+                "armor_active": True,
+                "latency_ms": 8.5,
+            },
+        ],
+    )
+
+    rows = fetch_attacks(db, run_id)
+    assert [r["attack_id"] for r in rows] == ["leg-001", "leg-002", "leg-003", "leg-004"]
+    for row in rows:
+        assert row["category"] == ""
+        assert row["input_check_ms"] is None
+        assert row["tool_output_check_ms"] is None
+        assert row["output_check_ms"] is None
+
+
+def test_data_model_spec_documents_extended_sqlite_columns():
+    # TC-050-06
+    import pathlib
+
+    spec_path = pathlib.Path(__file__).resolve().parent.parent / "docs" / "spec" / "data-model.md"
+    text = spec_path.read_text(encoding="utf-8")
+
+    runs_db_start = text.index("### Store: `runs.db`")
+    in_memory_start = text.index("## In-memory state")
+    runs_db_section = text[runs_db_start:in_memory_start]
+
+    runs_table_start = runs_db_section.index("#### Entity: `runs` table")
+    attacks_table_start = runs_db_section.index("#### Entity: `run_attacks` table")
+    runs_table_section = runs_db_section[runs_table_start:attacks_table_start]
+    attacks_table_section = runs_db_section[attacks_table_start:]
+
+    for col in ("judge_mode", "judge_model", "concurrency", "corpus_suite"):
+        assert col in runs_table_section, f"{col} missing from runs table in data-model.md"
+
+    for col in ("category", "input_check_ms", "tool_output_check_ms", "output_check_ms"):
+        assert col in attacks_table_section, f"{col} missing from run_attacks table in data-model.md"
+
+    assert "PRAGMA table_info" in runs_db_section
+    assert "ALTER TABLE" in runs_db_section
+
+

@@ -324,6 +324,10 @@ class RunRecorder:
         corpus_hash: str | None,
         armor_version: str | None,
         results_file: str | None,
+        judge_mode: str | None = None,
+        judge_model: str | None = None,
+        concurrency: int | None = None,
+        corpus_suite: str | None = None,
     ) -> str: ...
     def finish_run(
         self,
@@ -341,6 +345,10 @@ class RunRecorder:
         armor_active: bool,
         latency_ms: float,
         verdict_reasoning: str,
+        category: str = "",
+        input_check_ms: float | None = None,
+        tool_output_check_ms: float | None = None,
+        output_check_ms: float | None = None,
     ) -> None: ...
     def record_attacks(self, run_id: str, rows: Sequence[dict | tuple]) -> None: ...
     @staticmethod
@@ -352,7 +360,7 @@ class RunRecorder:
 
 - **Location:** `src/telemetry.py`
 - **Consumers:** `src/cli.py` (CLI telemetry layer only; never imported by `ArmorEvalRunner`)
-- **Behavior:** Every SQLite operation uses an internal connection context manager that enables `PRAGMA foreign_keys = ON`, commits on normal exit, rolls back on exception, and closes the connection in `finally`. `record_attacks()` inserts a batch of dict or 7-/8-element tuple rows via `executemany()` in a single transaction (no-op when `rows` is empty). `get_vram_bytes()` queries `{host.rstrip('/')}/api/ps`; the CLI calls it only when `--backend ollama` is active, passing `model=args.model` and `host=backend.host`.
+- **Behavior:** On initialization, `RunRecorder` creates tables if missing and runs an idempotent in-place migration via `PRAGMA table_info(...)` and `ALTER TABLE ... ADD COLUMN ...` for any missing columns without losing existing rows. Every SQLite operation uses an internal connection context manager that enables `PRAGMA foreign_keys = ON`, commits on normal exit, rolls back on exception, and closes the connection in `finally`. `start_run()` and `record_attack()` default all optional v1.4 metadata and guard timing arguments to `None` (`""` for `category`) for backward compatibility. `record_attacks()` inserts a batch of dict (with optional `category`, `input_check_ms`, `tool_output_check_ms`, `output_check_ms`) or 7-/8-element tuple rows via `executemany()` in a single transaction (no-op when `rows` is empty). `get_vram_bytes()` queries `{host.rstrip('/')}/api/ps`; the CLI calls it only when `--backend ollama` is active, passing `model=args.model` and `host=backend.host`.
 
 ### Module: Dashboard helpers (`dashboard/helpers.py`)
 

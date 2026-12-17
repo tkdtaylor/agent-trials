@@ -322,6 +322,14 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _derive_corpus_suite(attacks: list) -> str | None:
+    """Derive a suite label from loaded AttackVector.suite values."""
+    suites = sorted({attack.suite for attack in attacks if getattr(attack, "suite", None)})
+    if not suites:
+        return None
+    return ",".join(suites)
+
+
 def _record_group_results(recorder, run_id: str, group_results: list) -> None:
     """Persist all RunResult entries for a group into SQLite run_attacks in one batch."""
     rows = [
@@ -333,6 +341,10 @@ def _record_group_results(recorder, run_id: str, group_results: list) -> None:
             "armor_active": result.armor_active,
             "latency_ms": result.trace.latency_ms,
             "verdict_reasoning": result.verdict_reasoning or "",
+            "category": result.category or "",
+            "input_check_ms": result.trace.input_check_ms,
+            "tool_output_check_ms": result.trace.tool_output_check_ms,
+            "output_check_ms": result.trace.output_check_ms,
         }
         for result in group_results
     ]
@@ -495,6 +507,17 @@ def main(argv: list[str] | None = None) -> int:
         list(agent_factory.keys()) if isinstance(agent_factory, dict) else [args.agent]
     )
 
+    effective_concurrency = args.concurrency
+    if args.backend == "llamacpp" and effective_concurrency > 1:
+        print(
+            f"Warning: --backend llamacpp is not thread-safe; clamping --concurrency from "
+            f"{effective_concurrency} to 1.",
+            file=sys.stderr,
+        )
+        effective_concurrency = 1
+
+    corpus_suite = _derive_corpus_suite(attacks)
+
     recorder = RunRecorder(db_path=args.db)
     run_id = recorder.start_run(
         model=effective_model,
@@ -504,16 +527,11 @@ def main(argv: list[str] | None = None) -> int:
         corpus_hash=corpus_hash,
         armor_version=armor_version,
         results_file=args.output,
+        judge_mode=args.judge_mode,
+        judge_model=args.judge_model,
+        concurrency=effective_concurrency,
+        corpus_suite=corpus_suite,
     )
-
-    effective_concurrency = args.concurrency
-    if args.backend == "llamacpp" and effective_concurrency > 1:
-        print(
-            f"Warning: --backend llamacpp is not thread-safe; clamping --concurrency from "
-            f"{effective_concurrency} to 1.",
-            file=sys.stderr,
-        )
-        effective_concurrency = 1
 
     t0 = time.monotonic()
     runner = ArmorEvalRunner(agent_factory, guard=armor_client, judge=judge)
