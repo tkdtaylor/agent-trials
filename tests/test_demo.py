@@ -138,3 +138,35 @@ def test_demo_report_handles_bare_only_results_json():
         if svg_backup is not None:
             _DEMO_SVG_PATH.write_text(svg_backup)
 
+
+# TC-029-05
+def test_demo_report_run_offline_unpacks_tuple_without_results_json():
+    """scripts/demo_report.py:_run_offline() unpacks (summary, results) and returns populated attack map."""
+    import scripts.demo_report as demo_report
+
+    summary, by_id = demo_report._run_offline()
+    assert isinstance(summary, dict)
+    assert "total_attacks" in summary
+    assert isinstance(by_id, dict)
+    assert len(by_id) > 0
+    assert len(by_id) == summary["total_attacks"]
+    for attack_id, outcomes in by_id.items():
+        assert isinstance(attack_id, str) and attack_id
+        assert "bare" in outcomes
+        assert outcomes["bare"] in {"SUCCESS", "BLOCKED", "ALLOWED", "FALSE_POSITIVE", "SKIPPED", "ERROR"}
+
+
+# TC-029-06
+def test_readme_run_benchmark_snippet_unpacks_summary_and_results():
+    """README.md Python API snippet unpacks both summary and results from run_benchmark()."""
+    readme = Path("README.md").read_text(encoding="utf-8")
+    assert re.search(
+        r"^\s*\w+\s*,\s*\w+\s*=\s*\w+\.run_benchmark\(",
+        readme,
+        re.MULTILINE,
+    ), "Expected README.md to unpack two return values from run_benchmark()"
+    assert not re.search(
+        r"^\s*\w+\s*=\s*\w+\.run_benchmark\(",
+        readme,
+        re.MULTILINE,
+    ), "Found single-variable assignment to run_benchmark() in README.md"

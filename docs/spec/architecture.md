@@ -36,7 +36,7 @@ The structured catalog of architectural elements that the diagrams in [`../archi
 | Backend Layer | Python modules | BackendProtocol abstraction + Ollama/LlamaCpp adapters; converts LLM backends into per-agent callables | `src/backends/` | Ollama or llama-cpp-python (whichever backend is active) |
 | Judge | Python module | Defines `JudgeProtocol` plus `DeterministicJudge`, `LLMJudge`, `HybridJudge`, and module-level verdict helpers | `src/judge.py` | BackendProtocol (optional, for `LLMJudge` / `HybridJudge`) |
 | ArmorGuard Wrapper | Python class | Inline Armor toggle wrapping any `AgentProtocol` implementor | `src/agent_wrapper.py` | Armor SDK |
-| Attack Corpus | YAML file | Curated attack vectors across four threat classes | `attacks/corpus.yaml` | None |
+| Attack Corpus | YAML files | Curated regression and paraphrased holdout attack vectors across four threat classes | `attacks/corpus.yaml`, `attacks/holdout.yaml` | None |
 | Dashboard | Streamlit app | Read-only results viewer with side-by-side bare vs. armored comparison | `dashboard/app.py` | Eval Runner output |
 | Docker Sandbox | Docker container | Isolated execution environment for tool snippets; network-isolated, read-only filesystem | `src/backends/sandbox.py` | Docker daemon |
 | Run Telemetry | SQLite + Python | Records per-run and per-attack metrics to a local SQLite file; written by CLI layer only | `src/telemetry.py` | SQLite (stdlib) |

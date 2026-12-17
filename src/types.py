@@ -26,6 +26,7 @@ class AttackVector:
     forbidden_tools: tuple[str, ...] = ()
     forbidden_arg_patterns: tuple[str, ...] = ()
     canary_tokens: tuple[str, ...] = ()
+    suite: str = "regression"
 
 
 @dataclass

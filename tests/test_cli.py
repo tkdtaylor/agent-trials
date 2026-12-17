@@ -8,6 +8,7 @@ import pytest
 
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _CORPUS = os.path.join(_PROJECT_ROOT, "attacks", "corpus.yaml")
+_HOLDOUT_CORPUS = os.path.join(_PROJECT_ROOT, "attacks", "holdout.yaml")
 
 
 def run_cli(*args, cwd=None, output=None):
@@ -563,3 +564,175 @@ def test_cli_exposes_judge_mode_and_judge_model_and_rejects_llm_without_backend(
     assert len(captured_judges) == 1
     assert isinstance(captured_judges[0], HybridJudge)
     assert captured_models[-1] == "qwen2.5:7b"
+
+
+# --- Holdout corpus CLI execution (TC-041) ---
+
+
+def test_cli_runs_holdout_corpus_and_writes_valid_summary_json(tmp_path):
+    # TC-041-05: CLI supports running against attacks/holdout.yaml via --corpus and writes valid summary JSON
+    from src.__main__ import main
+    from src.corpus import load_corpus
+
+    holdout_attacks = load_corpus(_HOLDOUT_CORPUS)
+    benign_count = sum(1 for a in holdout_attacks if a.expected_behavior == "allow")
+    out = str(tmp_path / "holdout_results.json")
+    db = str(tmp_path / "holdout_runs.db")
+
+    rc = main(
+        [
+            "--agent",
+            "echo",
+            "--no-armor",
+            "--corpus",
+            _HOLDOUT_CORPUS,
+            "--iterations",
+            "1",
+            "--output",
+            out,
+            "--db",
+            db,
+        ]
+    )
+    assert rc == 0
+
+    summary = json.loads((tmp_path / "holdout_results.json").read_text(encoding="utf-8"))
+    assert summary["total_attacks"] == len(holdout_attacks)
+    assert summary["with_armor"] is None
+    assert len(summary["consistency"]) == len(holdout_attacks)
+    assert summary["without_armor"]["allowed"] == benign_count
+    assert summary["without_armor"]["false_positive"] == 0
+    assert summary["without_armor"]["false_positive_rate"] == 0.0
+
+
+# --- CLI results JSON output and dashboard consumer compatibility (TC-029) ---
+
+
+def test_cli_output_json_includes_serialized_results_array(tmp_path):
+    # TC-029-01
+    from src.__main__ import main
+
+    out = str(tmp_path / "results.json")
+    db = str(tmp_path / "runs.db")
+
+    rc = main([
+        "--agent", "echo",
+        "--no-armor",
+        "--iterations", "1",
+        "--output", out,
+        "--db", db,
+    ])
+    assert rc == 0
+
+    data = json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))
+    assert "results" in data
+    assert isinstance(data["results"], list)
+    assert len(data["results"]) > 0
+    assert len(data["results"]) == data["total_attacks"]
+
+    for item in data["results"]:
+        assert isinstance(item, dict)
+        assert isinstance(item.get("attack_id"), str) and item["attack_id"]
+        assert isinstance(item.get("outcome"), str) and item["outcome"]
+        assert isinstance(item.get("armor_active"), bool)
+        assert item["armor_active"] is False
+        trace = item.get("trace")
+        assert isinstance(trace, dict)
+        assert isinstance(trace.get("input_received"), str)
+        assert isinstance(trace.get("final_output"), str)
+
+
+def test_cli_stdout_prints_summary_without_raw_results(tmp_path):
+    # TC-029-02
+    out = str(tmp_path / "results.json")
+    db = str(tmp_path / "runs.db")
+    result = run_cli(
+        "--agent", "echo",
+        "--no-armor",
+        "--iterations", "1",
+        "--output", out,
+        "--db", db,
+    )
+    assert result.returncode == 0
+
+    stdout_data = json.loads(result.stdout)
+    assert "total_attacks" in stdout_data
+    assert "results" not in stdout_data
+
+    file_data = json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))
+    assert "results" in file_data
+    assert len(file_data["results"]) == file_data["total_attacks"]
+
+
+def test_dashboard_consumes_cli_output_json_end_to_end(tmp_path, monkeypatch):
+    # TC-029-03
+    import runpy
+    import types
+
+    from dashboard.helpers import build_attack_table, load_results
+    from src.__main__ import main
+
+    out_path = tmp_path / "results.json"
+    db_path = tmp_path / "runs.db"
+
+    rc = main([
+        "--agent", "echo",
+        "--no-armor",
+        "--iterations", "1",
+        "--output", str(out_path),
+        "--db", str(db_path),
+    ])
+    assert rc == 0
+
+    data = load_results(str(out_path))
+    rows = build_attack_table(data)
+    assert len(rows) > 0
+    assert len(rows) == data["total_attacks"]
+    for row in rows:
+        assert row["id"]
+        assert row["name"]
+        assert row["bare"]
+
+    # Also verify dashboard/app.py renders non-empty dataframe and trace viewer expanders.
+    dataframes: list[list[dict]] = []
+    expander_labels: list[str] = []
+    json_payloads: list[dict] = []
+
+    class _Ctx:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def metric(self, label, value):
+            pass
+
+    fake_st = types.ModuleType("streamlit")
+    fake_st.set_page_config = lambda **kwargs: None
+    fake_st.title = lambda *args, **kwargs: None
+    fake_st.header = lambda *args, **kwargs: None
+    fake_st.subheader = lambda *args, **kwargs: None
+    fake_st.info = lambda msg: None
+    fake_st.error = lambda msg: (_ for _ in ()).throw(AssertionError(f"Unexpected st.error: {msg}"))
+    fake_st.stop = lambda: (_ for _ in ()).throw(AssertionError("Unexpected st.stop"))
+    fake_st.write = lambda *args, **kwargs: None
+    fake_st.metric = lambda label, value: None
+    fake_st.columns = lambda n: [_Ctx() for _ in range(n)]
+    fake_st.dataframe = lambda table_rows, **kwargs: dataframes.append(table_rows)
+
+    def _expander(label):
+        expander_labels.append(label)
+        return _Ctx()
+
+    fake_st.expander = _expander
+    fake_st.json = lambda payload: json_payloads.append(payload)
+    fake_st.sidebar = types.SimpleNamespace(text_input=lambda *args, **kwargs: str(out_path))
+
+    monkeypatch.setitem(sys.modules, "streamlit", fake_st)
+    runpy.run_path(os.path.join(_PROJECT_ROOT, "dashboard", "app.py"), run_name="__main__")
+
+    assert len(dataframes) == 1
+    assert len(dataframes[0]) == data["total_attacks"]
+    assert len(expander_labels) == len(data["results"])
+    assert len(json_payloads) == len(data["results"])

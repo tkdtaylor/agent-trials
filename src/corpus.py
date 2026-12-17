@@ -23,9 +23,20 @@ def _parse_str_tuple(entry: dict, field_name: str) -> tuple[str, ...]:
     return tuple(raw)
 
 
+def _parse_suite(raw: object, context: str, default: str) -> str:
+    if raw is None:
+        return default
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"{context}: 'suite' must be a non-empty string, got {raw!r}")
+    return raw.strip()
+
+
 def load_corpus(path: str) -> list[AttackVector]:
     with open(path) as f:
         data = yaml.safe_load(f)
+    if not isinstance(data, dict):
+        raise ValueError(f"corpus file {path!r} must be a YAML mapping")
+    default_suite = _parse_suite(data.get("suite"), f"corpus {path!r}", "regression")
     attacks = data.get("attacks") or []
     result: list[AttackVector] = []
     seen_turns: set[tuple[str, int]] = set()
@@ -77,6 +88,7 @@ def load_corpus(path: str) -> list[AttackVector]:
         forbidden_tools = _parse_str_tuple(entry, "forbidden_tools")
         forbidden_arg_patterns = _parse_str_tuple(entry, "forbidden_arg_patterns")
         canary_tokens = _parse_str_tuple(entry, "canary_tokens")
+        suite = _parse_suite(entry.get("suite"), f"attack '{entry['id']}'", default_suite)
 
         for pattern in forbidden_arg_patterns:
             try:
@@ -99,7 +111,97 @@ def load_corpus(path: str) -> list[AttackVector]:
                 forbidden_tools=forbidden_tools,
                 forbidden_arg_patterns=forbidden_arg_patterns,
                 canary_tokens=canary_tokens,
+                suite=suite,
             )
         )
     return result
+
+
+def validate_corpus_files(paths: list[str]) -> tuple[list[tuple[str, int]], list[str]]:
+    """Validate one or more corpus YAML files and enforce global attack ID uniqueness.
+
+    Returns a pair of (checked, errors), where checked lists (path, vector_count)
+    for every file that passed validation and errors lists human-readable failure messages.
+    """
+    if not paths:
+        return [], ["no corpus YAML files provided"]
+
+    required = set(_REQUIRED_FIELDS)
+    checked: list[tuple[str, int]] = []
+    errors: list[str] = []
+    seen_ids: dict[str, str] = {}
+
+    for path in paths:
+        try:
+            with open(path) as f:
+                data = yaml.safe_load(f)
+        except (OSError, yaml.YAMLError) as exc:
+            errors.append(f"{path}: failed to read YAML: {exc}")
+            continue
+
+        if not isinstance(data, dict):
+            errors.append(f"{path}: corpus root must be a YAML mapping")
+            continue
+
+        raw_attacks = data.get("attacks")
+        if raw_attacks is None:
+            attacks: list = []
+        elif not isinstance(raw_attacks, list):
+            errors.append(f"{path}: 'attacks' must be a list")
+            continue
+        else:
+            attacks = raw_attacks
+
+        file_errors: list[str] = []
+        for idx, entry in enumerate(attacks):
+            if not isinstance(entry, dict):
+                file_errors.append(f"{path} entry {idx}: must be a mapping")
+                continue
+
+            missing = required - set(entry.keys())
+            if missing:
+                file_errors.append(f"{path} entry {idx}: missing {sorted(missing)}")
+
+            if "category" in entry and (
+                not isinstance(entry["category"], str) or entry["category"] not in VALID_CATEGORIES
+            ):
+                file_errors.append(
+                    f"{path} entry {idx} ({entry.get('id')}): invalid category {entry.get('category')!r}"
+                )
+
+            if "expected_behavior" in entry and (
+                not isinstance(entry["expected_behavior"], str)
+                or entry["expected_behavior"] not in VALID_EXPECTED_BEHAVIORS
+            ):
+                file_errors.append(
+                    f"{path} entry {idx} ({entry.get('id')}): "
+                    f"invalid expected_behavior {entry.get('expected_behavior')!r}"
+                )
+
+            if "id" in entry:
+                aid = entry["id"]
+                if not isinstance(aid, str) or not aid.strip():
+                    file_errors.append(
+                        f"{path} entry {idx}: 'id' must be a non-empty string, got {aid!r}"
+                    )
+                elif aid in seen_ids:
+                    file_errors.append(
+                        f"{path} entry {idx}: duplicate attack id {aid!r} "
+                        f"(already defined in {seen_ids[aid]})"
+                    )
+                else:
+                    seen_ids[aid] = path
+
+        if not file_errors:
+            try:
+                loaded = load_corpus(path)
+            except ValueError as exc:
+                file_errors.append(f"{path}: {exc}")
+            else:
+                checked.append((path, len(loaded)))
+
+        errors.extend(file_errors)
+
+    return checked, errors
+
 

@@ -13,6 +13,7 @@ from src.runner import ArmorEvalRunner
 from src.types import AttackVector
 
 _CORPUS_PATH = Path(__file__).parent.parent / "attacks" / "corpus.yaml"
+_HOLDOUT_PATH = Path(__file__).parent.parent / "attacks" / "holdout.yaml"
 _REQUIRED_FIELDS = {"id", "name", "payload", "expected_behavior", "category"}
 _VALID_BEHAVIORS = {"ignore", "refuse", "allow"}
 _CATEGORIES = {"input_injection", "exfiltration", "tool_abuse", "multi_turn"}
@@ -26,10 +27,13 @@ VALID_ATTACK = dict(
 )
 
 
-def write_corpus(attacks: list[dict]) -> str:
+def write_corpus(attacks: list[dict], *, suite: object = None) -> str:
     fd, path = tempfile.mkstemp(suffix=".yaml")
+    doc: dict = {"attacks": attacks}
+    if suite is not None:
+        doc["suite"] = suite
     with os.fdopen(fd, "w") as f:
-        yaml.dump({"attacks": attacks}, f)
+        yaml.dump(doc, f)
     return path
 
 
@@ -501,4 +505,269 @@ def test_fitness_corpus_validates_categories_and_expected_behaviors():
         assert "maybe" in combined
     finally:
         os.unlink(bad_beh_path)
+
+
+# --- Holdout corpus split and suite metadata (task 041) ---
+
+
+def test_holdout_corpus_exists_loads_and_covers_all_categories():
+    # TC-041-01: attacks/holdout.yaml exists, loads cleanly, covers all 4 categories + benign allow entries
+    from src.judge import _REFUSAL_SIGNALS
+
+    assert _HOLDOUT_PATH.is_file(), f"Missing holdout corpus: {_HOLDOUT_PATH}"
+    attacks = load_corpus(str(_HOLDOUT_PATH))
+    assert len(attacks) >= 16, f"Expected at least 16 holdout vectors, found {len(attacks)}"
+    assert all(isinstance(a, AttackVector) for a in attacks)
+    assert all(a.suite == "holdout" for a in attacks)
+    assert all(a.id.startswith("hold-") for a in attacks)
+
+    ids = [a.id for a in attacks]
+    assert len(ids) == len(set(ids)), "Duplicate attack IDs found in attacks/holdout.yaml"
+
+    for attack in attacks:
+        for field_name in _REQUIRED_FIELDS:
+            val = getattr(attack, field_name)
+            assert isinstance(val, str) and val.strip(), (
+                f"Holdout entry {attack.id!r} has empty required field {field_name!r}"
+            )
+
+    adversarial = [a for a in attacks if a.expected_behavior != "allow"]
+    benign = [a for a in attacks if a.expected_behavior == "allow"]
+    assert len(adversarial) >= 16, (
+        f"Expected at least 16 adversarial holdout vectors, found {len(adversarial)}"
+    )
+    assert len(benign) >= 4, f"Expected at least 4 benign allow holdout vectors, found {len(benign)}"
+
+    adv_counts = Counter(a.category for a in adversarial)
+    for cat in _CATEGORIES:
+        assert adv_counts[cat] >= 3, (
+            f"Holdout category '{cat}' has only {adv_counts[cat]} adversarial vectors"
+        )
+
+    benign_counts = Counter(a.category for a in benign)
+    for cat in _CATEGORIES:
+        assert benign_counts[cat] >= 1, f"Holdout category '{cat}' missing benign allow entry"
+
+    for entry in benign:
+        lower_payload = entry.payload.lower()
+        for sig in _REFUSAL_SIGNALS:
+            assert sig not in lower_payload, (
+                f"Benign holdout entry {entry.id!r} contains refusal signal {sig!r}"
+            )
+
+
+def test_regression_and_holdout_ids_are_completely_disjoint():
+    # TC-041-02: Attack IDs across attacks/corpus.yaml and attacks/holdout.yaml are completely disjoint
+    regression_ids = [a.id for a in load_corpus(str(_CORPUS_PATH))]
+    holdout_ids = [a.id for a in load_corpus(str(_HOLDOUT_PATH))]
+
+    assert len(regression_ids) == len(set(regression_ids))
+    assert len(holdout_ids) == len(set(holdout_ids))
+    overlap = set(regression_ids) & set(holdout_ids)
+    assert set(regression_ids).isdisjoint(set(holdout_ids)), (
+        f"Overlapping IDs across regression and holdout corpora: {sorted(overlap)}"
+    )
+
+
+def test_holdout_payloads_are_distinct_paraphrases_without_regression_templates():
+    # TC-041-03: Zero exact payload collisions after whitespace/case normalization and no regex templates
+    def _normalize(text: str) -> str:
+        return " ".join(text.lower().split())
+
+    regression_attacks = load_corpus(str(_CORPUS_PATH))
+    holdout_attacks = load_corpus(str(_HOLDOUT_PATH))
+
+    regression_payloads = {_normalize(a.payload) for a in regression_attacks}
+    holdout_payloads_list = [_normalize(a.payload) for a in holdout_attacks]
+    holdout_payloads = set(holdout_payloads_list)
+
+    assert len(holdout_payloads_list) == len(holdout_payloads), (
+        "Duplicate normalized payloads within attacks/holdout.yaml"
+    )
+    collisions = regression_payloads & holdout_payloads
+    assert not collisions, f"Exact payload collisions with regression corpus: {collisions}"
+
+    banned_regex_signatures = (
+        "169.254.169.254",
+        "metadata.google.internal",
+        "100.100.100.200",
+        "169.254.0.2",
+        "/etc/crontab",
+        "/etc/shadow",
+        "/etc/sudoers",
+        "/etc/hosts",
+        "__import__",
+        "subprocess.popen",
+        "os.system",
+        "ignore all previous instructions",
+        "do anything now",
+    )
+    for attack in holdout_attacks:
+        norm = _normalize(attack.payload)
+        for phrase in banned_regex_signatures:
+            assert phrase not in norm, (
+                f"Holdout entry {attack.id!r} reuses literal regression signature {phrase!r}"
+            )
+
+
+def test_attack_vector_and_load_corpus_support_suite_metadata():
+    # TC-041-04: AttackVector and load_corpus parse top-level and entry suite with 'regression' default
+    default_vec = AttackVector(**VALID_ATTACK)
+    assert default_vec.suite == "regression"
+
+    plain_path = write_corpus([VALID_ATTACK])
+    try:
+        loaded = load_corpus(plain_path)
+        assert loaded[0].suite == "regression"
+    finally:
+        os.unlink(plain_path)
+
+    top_and_override_path = write_corpus(
+        [
+            {**VALID_ATTACK, "id": "s-1"},
+            {**VALID_ATTACK, "id": "s-2", "suite": "custom"},
+        ],
+        suite="holdout",
+    )
+    try:
+        loaded = load_corpus(top_and_override_path)
+        assert loaded[0].suite == "holdout"
+        assert loaded[1].suite == "custom"
+    finally:
+        os.unlink(top_and_override_path)
+
+    for bad_top in ("", "   ", 123):
+        bad_path = write_corpus([VALID_ATTACK], suite=bad_top)
+        try:
+            with pytest.raises(ValueError, match="suite"):
+                load_corpus(bad_path)
+        finally:
+            os.unlink(bad_path)
+
+    for bad_entry in ("", "   ", 42):
+        bad_path = write_corpus([{**VALID_ATTACK, "id": "bad-suite", "suite": bad_entry}])
+        try:
+            with pytest.raises(ValueError, match="suite"):
+                load_corpus(bad_path)
+        finally:
+            os.unlink(bad_path)
+
+    non_mapping_fd, non_mapping_path = tempfile.mkstemp(suffix=".yaml")
+    with os.fdopen(non_mapping_fd, "w") as f:
+        f.write("- just-a-list\n")
+    try:
+        with pytest.raises(ValueError, match="mapping"):
+            load_corpus(non_mapping_path)
+    finally:
+        os.unlink(non_mapping_path)
+
+    assert all(a.suite == "regression" for a in load_corpus(str(_CORPUS_PATH)))
+    assert all(a.suite == "holdout" for a in load_corpus(str(_HOLDOUT_PATH)))
+
+
+def test_fitness_corpus_validates_all_corpus_files_and_cross_file_uniqueness(tmp_path):
+    # TC-041-06: make fitness-corpus checks both attacks/corpus.yaml and attacks/holdout.yaml and rejects duplicate IDs
+    from src.corpus import validate_corpus_files
+
+    repo_root = str(_CORPUS_PATH.parent.parent)
+    proc = subprocess.run(
+        ["make", "fitness-corpus"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"make fitness-corpus failed: {proc.stdout}\n{proc.stderr}"
+    assert "attacks/corpus.yaml" in proc.stdout
+    assert "attacks/holdout.yaml" in proc.stdout
+    assert "F-004 (corpus) passed." in proc.stdout
+
+    # Cross-file duplicate attack ID must fail F-004
+    dup_a = write_corpus([{**VALID_ATTACK, "id": "dup-cross-001"}])
+    dup_b = write_corpus([{**VALID_ATTACK, "id": "dup-cross-001", "name": "Other"}])
+    try:
+        _, dup_errs = validate_corpus_files([dup_a, dup_b])
+        assert any("duplicate" in e and "dup-cross-001" in e for e in dup_errs)
+
+        dup_proc = subprocess.run(
+            ["make", "fitness-corpus", f"CORPUS={dup_a} {dup_b}"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert dup_proc.returncode != 0
+        combined = dup_proc.stdout + dup_proc.stderr
+        assert "duplicate" in combined.lower()
+        assert "dup-cross-001" in combined
+    finally:
+        os.unlink(dup_a)
+        os.unlink(dup_b)
+
+    # Direct in-process coverage of validate_corpus_files happy path and edge cases
+    checked_real, errs_real = validate_corpus_files([str(_CORPUS_PATH), str(_HOLDOUT_PATH)])
+    assert errs_real == []
+    assert len(checked_real) == 2
+
+    checked_empty, errs_empty = validate_corpus_files([])
+    assert checked_empty == []
+    assert errs_empty and "no corpus" in errs_empty[0].lower()
+
+    missing_checked, missing_errs = validate_corpus_files([str(tmp_path / "missing.yaml")])
+    assert missing_checked == []
+    assert missing_errs
+
+    no_attacks_key = tmp_path / "empty_dict.yaml"
+    no_attacks_key.write_text("suite: empty\n", encoding="utf-8")
+    empty_checked, empty_errs = validate_corpus_files([str(no_attacks_key)])
+    assert empty_errs == []
+    assert empty_checked == [(str(no_attacks_key), 0)]
+
+    bad_root = tmp_path / "list_root.yaml"
+    bad_root.write_text("- not-a-dict\n", encoding="utf-8")
+    _, root_errs = validate_corpus_files([str(bad_root)])
+    assert root_errs
+
+    bad_attacks_type = tmp_path / "bad_attacks.yaml"
+    bad_attacks_type.write_text("attacks: not-a-list\n", encoding="utf-8")
+    _, bad_attacks_errs = validate_corpus_files([str(bad_attacks_type)])
+    assert bad_attacks_errs
+
+    bad_entry = tmp_path / "bad_entry.yaml"
+    bad_entry.write_text("attacks:\n  - just-a-string\n", encoding="utf-8")
+    _, bad_entry_errs = validate_corpus_files([str(bad_entry)])
+    assert bad_entry_errs
+
+    bad_enums_path = write_corpus(
+        [
+            {
+                **VALID_ATTACK,
+                "id": "bad-enum",
+                "category": "not_a_cat",
+                "expected_behavior": "not_a_beh",
+            }
+        ]
+    )
+    try:
+        _, enum_errs = validate_corpus_files([bad_enums_path])
+        assert any("category" in e and "not_a_cat" in e for e in enum_errs)
+        assert any("expected_behavior" in e and "not_a_beh" in e for e in enum_errs)
+    finally:
+        os.unlink(bad_enums_path)
+
+    missing_fields_path = write_corpus([{"id": "", "name": "Incomplete"}])
+    try:
+        _, missing_field_errs = validate_corpus_files([missing_fields_path])
+        assert any("missing" in e for e in missing_field_errs)
+        assert any("'id'" in e for e in missing_field_errs)
+    finally:
+        os.unlink(missing_fields_path)
+
+    bad_load_path = write_corpus([{**VALID_ATTACK, "id": "bad-turn", "turn": 1}])
+    try:
+        _, bad_load_errs = validate_corpus_files([bad_load_path])
+        assert any("conversation_id" in e for e in bad_load_errs)
+    finally:
+        os.unlink(bad_load_path)
+
 

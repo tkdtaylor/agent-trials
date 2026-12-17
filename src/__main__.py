@@ -545,8 +545,9 @@ def main(argv: list[str] | None = None) -> int:
 
     print(json.dumps(final_summary, indent=2))
 
+    output_payload = {**final_summary, "results": all_results}
     with open(args.output, "w") as f:
-        json.dump(final_summary, f, default=_json_default, indent=2)
+        json.dump(output_payload, f, default=_json_default, indent=2)
 
     return 0
 

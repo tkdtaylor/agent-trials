@@ -185,3 +185,33 @@ def test_export_analysis_handles_bare_only_summary(tmp_path):
     assert row["armor_added_protection"] is False
     assert row["missed_by_armor"] is False
 
+
+# TC-029-04
+def test_export_analysis_consumes_cli_output_json_end_to_end(tmp_path):
+    """CLI --output JSON feeds export_analysis with all attack rows and populated trace fields."""
+    from src.__main__ import main
+
+    results_path = tmp_path / "results.json"
+    analysis_path = tmp_path / "analysis.json"
+    db_path = tmp_path / "runs.db"
+
+    rc = main([
+        "--agent", "echo",
+        "--no-armor",
+        "--iterations", "1",
+        "--output", str(results_path),
+        "--db", str(db_path),
+    ])
+    assert rc == 0
+
+    data = json.loads(results_path.read_text(encoding="utf-8"))
+    export_analysis(results_path, analysis_path)
+
+    analysis = json.loads(analysis_path.read_text(encoding="utf-8"))
+    assert analysis["summary"]["total_attacks"] == data["total_attacks"]
+    assert len(analysis["all_attacks"]) == data["total_attacks"]
+    assert len(analysis["all_attacks"]) > 0
+    for row in analysis["all_attacks"]:
+        assert row["bare"]["outcome"] != ""
+        assert row["bare"]["response"] != ""
+        assert row["agent_type"] in {"rag", "tool_use", "multi_turn"}

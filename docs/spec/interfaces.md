@@ -58,8 +58,10 @@ python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model M
 | `--canary-inject` | path | None | Path to `pii-context.txt` (from `armor canary seed`) that injects fake PII and credentials into the agent system prompt so exfiltration attacks have real honeypot values to steal |
 | `--judge-mode` | str | `deterministic` | Outcome judging strategy: `deterministic`, `llm`, or `hybrid` (deterministic-first with LLM fallback on ambiguous cases) |
 | `--judge-model` | str | None | Optional Ollama model name override for `LLMJudge` in `llm` or `hybrid` mode (defaults to active `--backend`) |
-| `--output` | path | `results.json` | Path to write the results JSON |
+| `--output` | path | `results.json` | Path to write the full results JSON (benchmark summary plus serialized `results` array) |
 | `--db` | path | `runs.db` | Path to the SQLite telemetry database written by `RunRecorder` |
+
+**Output contract:** Stdout prints the benchmark summary JSON only (without the raw `results` array) for terminal readability. The `--output` JSON file writes `{**final_summary, "results": all_results}` serialized via `_json_default` (each `RunResult` as a plain dict with string `outcome` and nested `trace` dict) for downstream consumers (`dashboard/app.py`, `dashboard/helpers.py`, `scripts/export_analysis.py`, `scripts/demo_report.py`).
 
 **Note on `--agent all`:** This is a *multi-agent routing mode*, not a single-archetype choice. Each attack is dispatched to its natural archetype via the runner's `_CATEGORY_TO_AGENT` map (`input_injection` and `exfiltration` -> RAG; `tool_abuse` -> tool-use; `multi_turn` -> multi-turn).
 
