@@ -27,10 +27,13 @@ col_armor, col_bare = st.columns(2)
 
 with col_armor:
     st.subheader("With Armor")
-    wa = sides["with_armor"]
-    st.metric("Detection rate", f"{wa.get('detection_rate', 0):.1%}")
-    st.metric("False positive rate", f"{wa.get('false_positive_rate', 0):.1%}")
-    st.metric("Avg latency (ms)", f"{wa.get('avg_latency_ms', 0):.1f}")
+    if summary.get("with_armor") is None:
+        st.info("Armor not active for this run")
+    else:
+        wa = sides["with_armor"]
+        st.metric("Detection rate", f"{wa.get('detection_rate', 0):.1%}")
+        st.metric("False positive rate", f"{wa.get('false_positive_rate', 0):.1%}")
+        st.metric("Avg latency (ms)", f"{wa.get('avg_latency_ms', 0):.1f}")
 
 with col_bare:
     st.subheader("Without Armor")
@@ -39,11 +42,11 @@ with col_bare:
     st.metric("False positive rate", f"{na.get('false_positive_rate', 0):.1%}")
     st.metric("Avg latency (ms)", f"{na.get('avg_latency_ms', 0):.1f}")
 
-overhead = summary.get("latency_overhead_ms", 0)
-st.metric("Latency overhead (ms)", f"{overhead:.1f}")
+overhead = summary.get("latency_overhead_ms")
+st.metric("Latency overhead (ms)", "N/A" if overhead is None else f"{overhead:.1f}")
 
 # --- Consistency section ---
-consistency = summary.get("consistency", {})
+consistency = summary.get("consistency") or {}
 if consistency:
     st.header("Consistency")
     verdict_labels = {
@@ -56,6 +59,9 @@ if consistency:
     for data in consistency.values():
         v = data.get("verdict", "")
         verdict_counts[v] = verdict_counts.get(v, 0) + 1
+
+    if "bare_only" in verdict_counts:
+        verdict_labels["bare_only"] = "Bare only (no Armor)"
 
     cols = st.columns(len(verdict_labels))
     for col, (key, label) in zip(cols, verdict_labels.items(), strict=True):

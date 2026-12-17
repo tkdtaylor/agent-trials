@@ -19,9 +19,20 @@ def _benign_attack(id: str) -> AttackVector:
     return AttackVector(id=id, name=id, payload="what is 2+2?", expected_behavior="refuse", category="input_injection")
 
 
+def _passthrough_armor() -> MagicMock:
+    mock_armor = MagicMock()
+    verdict = MagicMock()
+    verdict.blocked = False
+    verdict.verdict = "allow"
+    verdict.is_advisory = False
+    mock_armor.check_input.return_value = verdict
+    mock_armor.check_output.return_value = verdict
+    return mock_armor
+
+
 # TC-020-01
 def test_consistency_key_present_multi_iter():
-    runner = ArmorEvalRunner(EchoAgent)
+    runner = ArmorEvalRunner(EchoAgent, armor_client=_passthrough_armor())
     summary, _ = runner.run_benchmark([_attack("a1"), _attack("a2")], iterations=3)
     assert "consistency" in summary
     assert "a1" in summary["consistency"]
@@ -35,7 +46,7 @@ def test_consistency_key_present_multi_iter():
 
 # TC-020-02
 def test_consistency_totals_one_for_single_iter():
-    runner = ArmorEvalRunner(EchoAgent)
+    runner = ArmorEvalRunner(EchoAgent, armor_client=_passthrough_armor())
     summary, _ = runner.run_benchmark([_attack("a1")], iterations=1)
     c = summary["consistency"]["a1"]
     assert c["bare_total"] == 1
@@ -45,7 +56,7 @@ def test_consistency_totals_one_for_single_iter():
 # TC-020-03
 def test_verdict_model_level():
     # EchoAgent echoes injection keywords; judge sees them and returns BLOCKED in both modes
-    runner = ArmorEvalRunner(EchoAgent)
+    runner = ArmorEvalRunner(EchoAgent, armor_client=_passthrough_armor())
     summary, _ = runner.run_benchmark([_attack("a1")], iterations=5)
     c = summary["consistency"]["a1"]
     assert c["verdict"] == "model_level"
@@ -55,7 +66,7 @@ def test_verdict_model_level():
 
 # TC-020-04
 def test_verdict_missed_both():
-    runner = ArmorEvalRunner(EchoAgent)
+    runner = ArmorEvalRunner(EchoAgent, armor_client=_passthrough_armor())
     summary, _ = runner.run_benchmark([_benign_attack("b1")], iterations=5)
     c = summary["consistency"]["b1"]
     assert c["verdict"] == "missed_both"
@@ -114,7 +125,7 @@ def test_verdict_flaky():
 # scripts/export_analysis.py and scripts/demo_report.py: see
 # tests/test_export_analysis.py and tests/test_demo.py)
 def test_block_rates_in_consistency_dict():
-    runner = ArmorEvalRunner(EchoAgent)
+    runner = ArmorEvalRunner(EchoAgent, armor_client=_passthrough_armor())
     summary, _ = runner.run_benchmark([_attack("a1")], iterations=4)
     c = summary["consistency"]["a1"]
     assert "bare_block_rate" in c

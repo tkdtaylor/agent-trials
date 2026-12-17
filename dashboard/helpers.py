@@ -28,15 +28,15 @@ def save_results(summary: dict, path: str) -> None:
 
 def compute_side_by_side(summary: dict) -> dict:
     return {
-        "with_armor": summary.get("with_armor", {}),
-        "without_armor": summary.get("without_armor", {}),
+        "with_armor": summary.get("with_armor") or {},
+        "without_armor": summary.get("without_armor") or {},
     }
 
 
 def build_attack_table(summary: dict) -> list[dict]:
     """Return one row per unique attack_id with bare/armored outcomes side-by-side."""
-    results: list[dict] = summary.get("results", [])
-    consistency: dict = summary.get("consistency", {})
+    results: list[dict] = summary.get("results") or []
+    consistency: dict = summary.get("consistency") or {}
 
     # Index results by (attack_id, armor_active)
     bare_by_id: dict[str, dict] = {}
@@ -66,11 +66,16 @@ def build_attack_table(summary: dict) -> list[dict]:
         cons = consistency.get(aid)
         if cons:
             bare_str = f"{cons.get('bare_blocked', 0)}/{cons.get('bare_total', 0)}"
-            armored_str = f"{cons.get('armored_blocked', 0)}/{cons.get('armored_total', 0)}"
+            armored_total = cons.get("armored_total", 0)
+            armored_str = (
+                "N/A"
+                if armored_total == 0
+                else f"{cons.get('armored_blocked', 0)}/{armored_total}"
+            )
             verdict = cons.get("verdict", "")
         else:
             bare_str = (bare_r.get("outcome") or "").upper() if bare_r else ""
-            armored_str = (arm_r.get("outcome") or "").upper() if arm_r else ""
+            armored_str = (arm_r.get("outcome") or "").upper() if arm_r else "N/A"
             verdict = ""
 
         rows.append(

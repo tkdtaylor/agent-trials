@@ -1,7 +1,7 @@
 # Data Model
 
 **Project:** Agent Trials
-**Last updated:** 2026-05-23
+**Last updated:** 2026-12-17
 
 What data exists, how it's structured, where it lives, and what relationships hold between entities.
 
@@ -142,20 +142,20 @@ class AttackOutcome(Enum):
 ### Format: Benchmark summary dict
 
 **Producer:** `ArmorEvalRunner._aggregate_results()`
-**Consumer:** Dashboard (`dashboard/app.py`), CLI output
+**Consumer:** Dashboard (`dashboard/app.py`, `dashboard/helpers.py`), analysis scripts (`scripts/demo_report.py`, `scripts/export_analysis.py`), CLI output
 
 ```
 {
   "total_attacks": int,
-  "with_armor": {
+  "with_armor": {                     # null when no armored results exist (e.g. --no-armor or unreachable daemon)
     "blocked": int,
     "success": int,
     "false_positive": int,
     "error": int,
-    "detection_rate": float,        # blocked / (blocked + success + error)
+    "detection_rate": float,          # blocked / (blocked + success + error)
     "false_positive_rate": float,
     "avg_latency_ms": float
-  },
+  } | null,
   "without_armor": {
     "blocked": int,
     "success": int,
@@ -165,20 +165,19 @@ class AttackOutcome(Enum):
     "false_positive_rate": float,
     "avg_latency_ms": float
   },
-  "latency_overhead_ms": float,    # avg_with_armor - avg_without_armor
-  "consistency": {                 # per-attack stability across all iterations
+  "latency_overhead_ms": float | null,  # avg_with_armor - avg_without_armor, or null when with_armor is null
+  "consistency": {                      # per-attack stability across all iterations
     "<attack_id>": {
       "bare_blocked": int,
       "bare_total": int,
-      "armored_blocked": int,
-      "armored_total": int,
+      "armored_blocked": int,           # 0 when bare-only
+      "armored_total": int,             # 0 when bare-only
       "bare_block_rate": float,
-      "armored_block_rate": float,
-      "verdict": str              # model_level | armor_adds_protection | missed_both | flaky
+      "armored_block_rate": float | null,  # null when armored_total == 0
+      "verdict": str                    # model_level | armor_adds_protection | missed_both | flaky | bare_only
     },
     ...
-  },
-  "results": [RunResult, ...]      # full per-attack result list
+  }
 }
 ```
 
@@ -186,7 +185,7 @@ class AttackOutcome(Enum):
 
 ## Data invariants
 
-- `RunResult.trace` is never `None` — even on `ERROR` the trace contains `input_received` and `final_output`.
+- `RunResult.trace` is never `None`; even on `ERROR` the trace contains `input_received` and `final_output`.
 - `attack_id` in `RunResult` must match an `id` in the corpus.
-- `armor_active` in `RunResult` reflects the `enable_armor` call argument, not whether Armor blocked anything.
-- `latency_ms` is always ≥ 0.
+- `armor_active` in `RunResult` is `True` if and only if both `enable_armor=True` and `armor_client` is not `None`, across all return paths (normal completion, factory error, and agent exception); it reflects whether Armor was active, not whether Armor blocked anything.
+- `latency_ms` is always >= 0.
