@@ -9,7 +9,7 @@
 
 - [x] Task 044: Harden tool-call fence parsing, adapter system prompts, LlamaCpp backend, and corpus validation
 - [x] Task 045: CLI validation hardening, atomic output writes, fixture digest coverage, and all-agent `--canary-inject` wiring
-- [ ] Task 046: Add `--ollama-host` CLI flag and `OLLAMA_HOST` environment support
+- [x] Task 046: Add `--ollama-host` CLI flag and `OLLAMA_HOST` environment support
 - [x] Task 047: Fix `dashboard/helpers.py:save_results()` JSON serialization and add tool-output latency + filters
 
 ### v1.7: Unix modularity and telemetry expansion (Wave 2, Tasks 048 to 050)
