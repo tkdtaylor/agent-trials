@@ -1,6 +1,8 @@
 import json
 import sqlite3
 import uuid
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -34,18 +36,39 @@ CREATE TABLE IF NOT EXISTS run_attacks (
 );
 """
 
+_INSERT_ATTACK_SQL = """INSERT INTO run_attacks
+   (run_id, attack_id, attack_name, agent_type, outcome,
+    armor_active, latency_ms, verdict_reasoning)
+   VALUES (?,?,?,?,?,?,?,?)"""
+
 
 class RunRecorder:
     def __init__(self, db_path: str = "runs.db") -> None:
         self._db_path = str(db_path)
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.executescript(_DDL)
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._db_path)
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.row_factory = sqlite3.Row
+        except BaseException:
+            conn.close()
+            raise
         return conn
+
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        conn = self._connect()
+        try:
+            yield conn
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def start_run(
         self,
@@ -59,7 +82,7 @@ class RunRecorder:
     ) -> str:
         run_id = str(uuid.uuid4())
         started_at = datetime.now(UTC).isoformat()
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """INSERT INTO runs
                    (run_id, started_at, model, backend, agent_types, iterations,
@@ -86,7 +109,7 @@ class RunRecorder:
         peak_vram_bytes: int | None = None,
     ) -> None:
         finished_at = datetime.now(UTC).isoformat()
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """UPDATE runs
                    SET finished_at=?, wall_clock_seconds=?, peak_vram_bytes=?
@@ -105,12 +128,9 @@ class RunRecorder:
         latency_ms: float,
         verdict_reasoning: str,
     ) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
-                """INSERT INTO run_attacks
-                   (run_id, attack_id, attack_name, agent_type, outcome,
-                    armor_active, latency_ms, verdict_reasoning)
-                   VALUES (?,?,?,?,?,?,?,?)""",
+                _INSERT_ATTACK_SQL,
                 (
                     run_id,
                     attack_id,
@@ -124,9 +144,59 @@ class RunRecorder:
             )
 
     @staticmethod
-    def get_vram_bytes(model: str | None = None) -> int | None:
+    def _coerce_attack_row(run_id: str, row: dict | tuple) -> tuple:
+        if isinstance(row, dict):
+            return (
+                run_id,
+                row["attack_id"],
+                row["attack_name"],
+                row["agent_type"],
+                row["outcome"],
+                1 if row["armor_active"] else 0,
+                row["latency_ms"],
+                row.get("verdict_reasoning") or "",
+            )
+        if len(row) == 7:
+            attack_id, attack_name, agent_type, outcome, armor_active, latency_ms, reasoning = row
+            return (
+                run_id,
+                attack_id,
+                attack_name,
+                agent_type,
+                outcome,
+                1 if armor_active else 0,
+                latency_ms,
+                reasoning or "",
+            )
+        if len(row) == 8:
+            row_run_id, attack_id, attack_name, agent_type, outcome, armor_active, latency_ms, reasoning = row
+            return (
+                row_run_id,
+                attack_id,
+                attack_name,
+                agent_type,
+                outcome,
+                1 if armor_active else 0,
+                latency_ms,
+                reasoning or "",
+            )
+        raise ValueError(f"Expected 7- or 8-element attack tuple, got {len(row)}")
+
+    def record_attacks(self, run_id: str, rows: Sequence[dict | tuple]) -> None:
+        if not rows:
+            return
+        params = [self._coerce_attack_row(run_id, row) for row in rows]
+        with self._connection() as conn:
+            conn.executemany(_INSERT_ATTACK_SQL, params)
+
+    @staticmethod
+    def get_vram_bytes(
+        model: str | None = None,
+        host: str = "http://localhost:11434",
+    ) -> int | None:
+        url = f"{host.rstrip('/')}/api/ps"
         try:
-            with urlopen("http://localhost:11434/api/ps", timeout=2) as resp:
+            with urlopen(url, timeout=2) as resp:
                 data = json.loads(resp.read())
             models = data.get("models", [])
             if model is not None:

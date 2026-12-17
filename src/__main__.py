@@ -431,18 +431,20 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _record_group_results(recorder, run_id: str, group_results: list) -> None:
-    """Persist all RunResult entries for a group into SQLite run_attacks."""
-    for result in group_results:
-        recorder.record_attack(
-            run_id=run_id,
-            attack_id=result.attack_id,
-            attack_name=result.attack_name,
-            agent_type=result.agent_type,
-            outcome=result.outcome.value,
-            armor_active=result.armor_active,
-            latency_ms=result.trace.latency_ms,
-            verdict_reasoning=result.verdict_reasoning or "",
-        )
+    """Persist all RunResult entries for a group into SQLite run_attacks in one batch."""
+    rows = [
+        {
+            "attack_id": result.attack_id,
+            "attack_name": result.attack_name,
+            "agent_type": result.agent_type,
+            "outcome": result.outcome.value,
+            "armor_active": result.armor_active,
+            "latency_ms": result.trace.latency_ms,
+            "verdict_reasoning": result.verdict_reasoning or "",
+        }
+        for result in group_results
+    ]
+    recorder.record_attacks(run_id, rows)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -644,7 +646,13 @@ def main(argv: list[str] | None = None) -> int:
     # Build final summary from all accumulated results
     final_summary = runner._aggregate_results(attacks, all_results)
 
-    peak_vram = RunRecorder.get_vram_bytes(model=effective_model)
+    if args.backend == "ollama" and backend is not None:
+        peak_vram = RunRecorder.get_vram_bytes(
+            model=args.model,
+            host=getattr(backend, "host", "http://localhost:11434"),
+        )
+    else:
+        peak_vram = None
     recorder.finish_run(run_id, wall_clock_seconds=wall_clock, peak_vram_bytes=peak_vram)
 
     print(json.dumps(final_summary, indent=2))
