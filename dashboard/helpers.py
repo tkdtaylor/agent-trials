@@ -1,21 +1,11 @@
-import dataclasses
 import json
 import os
 from collections.abc import Iterable, Sequence
-from enum import Enum
-from pathlib import Path
 
+from src.serialization import atomic_write_json
 from src.types import RunResult
 
 _VALID_ARMOR_MODES = frozenset({"all", "bare", "armored"})
-
-
-def _json_default(obj: object) -> object:
-    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
-        return dataclasses.asdict(obj)
-    if isinstance(obj, Enum):
-        return obj.value
-    return str(obj)
 
 
 def load_results(path: str | os.PathLike[str]) -> dict:
@@ -38,16 +28,7 @@ def format_outcome_table(results: list[RunResult]) -> list[dict]:
 
 def save_results(summary: dict, path: str | os.PathLike[str]) -> None:
     """Serialize summary to JSON atomically, expanding dataclasses and Enums."""
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = target.with_suffix(target.suffix + ".tmp")
-    try:
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(summary, f, default=_json_default, indent=2)
-        tmp_path.replace(target)
-    except BaseException:
-        tmp_path.unlink(missing_ok=True)
-        raise
+    atomic_write_json(path, summary)
 
 
 def compute_side_by_side(summary: dict) -> dict:

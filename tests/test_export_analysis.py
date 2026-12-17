@@ -189,7 +189,7 @@ def test_export_analysis_handles_bare_only_summary(tmp_path):
 # TC-029-04
 def test_export_analysis_consumes_cli_output_json_end_to_end(tmp_path):
     """CLI --output JSON feeds export_analysis with all attack rows and populated trace fields."""
-    from src.__main__ import main
+    from src.cli import main
 
     results_path = tmp_path / "results.json"
     analysis_path = tmp_path / "analysis.json"

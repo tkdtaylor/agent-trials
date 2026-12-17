@@ -947,9 +947,9 @@ def test_dashboard_demo_report_and_readme_reflect_guard_overhead(tmp_path, monke
 
 def test_build_attack_table_renders_populated_categories_from_runner_output():
     # TC-030-05: build_attack_table renders populated category values from runner output
-    from src.__main__ import _json_default
     from src.agents.echo_agent import EchoAgent
     from src.runner import ArmorEvalRunner
+    from src.serialization import json_default
     from src.types import AttackVector
 
     attacks = [
@@ -997,7 +997,7 @@ def test_build_attack_table_renders_populated_categories_from_runner_output():
 
     runner = ArmorEvalRunner(EchoAgent, armor_client=None)
     summary, raw_results = runner.run_benchmark(attacks, iterations=1)
-    serialized = json.loads(json.dumps({**summary, "results": raw_results}, default=_json_default))
+    serialized = json.loads(json.dumps({**summary, "results": raw_results}, default=json_default))
 
     rows = build_attack_table(serialized)
     assert len(rows) == len(attacks)

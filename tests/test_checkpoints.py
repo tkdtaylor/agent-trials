@@ -264,7 +264,7 @@ def test_run_benchmark_excludes_results_key():
 
 def test_group_size_flag_default(tmp_path):
     """TC-024-13: --group-size flag accepted with correct default of 8."""
-    from src.__main__ import _build_parser
+    from src.cli import _build_parser
 
     p = _build_parser()
     args = p.parse_args(["--agent", "echo"])
@@ -277,7 +277,7 @@ def test_group_size_flag_default(tmp_path):
 
 def test_group_size_flag_override():
     """TC-024-14: --group-size override accepted by CLI."""
-    from src.__main__ import _build_parser
+    from src.cli import _build_parser
 
     p = _build_parser()
     args = p.parse_args(["--agent", "echo", "--group-size", "3"])
@@ -289,7 +289,7 @@ def test_group_size_flag_override():
 
 def test_iterations_default_is_five():
     """TC-024-15: --iterations default is now 5."""
-    from src.__main__ import _build_parser
+    from src.cli import _build_parser
 
     p = _build_parser()
     args = p.parse_args(["--agent", "echo"])
