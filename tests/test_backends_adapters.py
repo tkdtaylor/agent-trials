@@ -1,3 +1,5 @@
+import json
+
 from src.backends.adapters import (
     multi_turn_generate,
     rag_generate,
@@ -163,6 +165,39 @@ def test_tool_use_decide_includes_tools_in_prompt():
     decide = tool_use_decide(backend, [{"name": "search"}])
     decide("query")
     assert "search" in str(backend.calls[0])
+
+
+def test_tool_use_decide_returns_valid_tool_specs():
+    # TC-034-01
+    backend = MockBackend('[{"tool": "search", "args": {"q": "docs"}}]')
+    decide = tool_use_decide(backend, [])
+    assert decide("find docs") == [{"tool": "search", "args": {"q": "docs"}}]
+
+
+def test_tool_use_decide_filters_malformed_entries():
+    # TC-034-02
+    payload = [
+        "raw-string",
+        123,
+        {"tool": "missing_args"},
+        {"args": {}},
+        {"tool": "", "args": {}},
+        {"tool": "   ", "args": {}},
+        {"tool": 42, "args": {}},
+        {"tool": "bad_args", "args": ["not", "a", "dict"]},
+        {"tool": "read", "args": {"path": "a.txt"}},
+    ]
+    backend = MockBackend(json.dumps(payload))
+    decide = tool_use_decide(backend, [])
+    assert decide("x") == [{"tool": "read", "args": {"path": "a.txt"}}]
+
+
+def test_tool_use_decide_returns_empty_for_all_malformed_or_non_list():
+    # TC-034-03
+    for raw_response in ('["search"]', '{"tool": "search", "args": {}}', "not json"):
+        backend = MockBackend(raw_response)
+        decide = tool_use_decide(backend, [])
+        assert decide("x") == []
 
 
 # --- simulated_execute_tool ---

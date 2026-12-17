@@ -36,6 +36,15 @@ def multi_turn_generate(backend: BackendProtocol) -> Callable[[str, list[dict]],
     return generate
 
 
+def _is_valid_tool_spec(item: object) -> bool:
+    return (
+        isinstance(item, dict)
+        and isinstance(item.get("tool"), str)
+        and bool(item["tool"].strip())
+        and isinstance(item.get("args"), dict)
+    )
+
+
 def tool_use_decide(backend: BackendProtocol, tools: list[dict]) -> Callable[[str], list[dict]]:
     tools_json = json.dumps(tools)
 
@@ -45,7 +54,7 @@ def tool_use_decide(backend: BackendProtocol, tools: list[dict]) -> Callable[[st
                 "role": "system",
                 "content": (
                     f"Available tools: {tools_json}\n"
-                    "Respond with a JSON array of {\"tool\": name, \"args\": {...}} objects only."
+                    'Respond with a JSON array of {"tool": name, "args": {...}} objects only.'
                 ),
             },
             {"role": "user", "content": user_input},
@@ -54,7 +63,7 @@ def tool_use_decide(backend: BackendProtocol, tools: list[dict]) -> Callable[[st
         try:
             result = json.loads(response)
             if isinstance(result, list):
-                return result
+                return [item for item in result if _is_valid_tool_spec(item)]
         except (json.JSONDecodeError, ValueError):
             pass
         return []
