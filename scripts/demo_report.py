@@ -83,8 +83,8 @@ def _load_results_json(path: Path) -> tuple[dict, dict[str, dict]] | None:
         if attack_id:
             key = "armored" if armor_active else "bare"
             by_id.setdefault(attack_id, {})[key] = outcome
-    if not any("armored" in v and "bare" in v for v in by_id.values()):
-        return None  # no paired results
+    if not by_id and not raw.get("consistency"):
+        return None  # no usable results
     return raw, by_id
 
 
@@ -94,9 +94,9 @@ def _run_offline() -> tuple[dict, dict[str, dict]]:
 
     attacks = load_corpus(str(_ROOT / "attacks" / "corpus.yaml"))
     runner = ArmorEvalRunner(EchoAgent)
-    summary = runner.run_benchmark(attacks, iterations=1)
+    summary, results = runner.run_benchmark(attacks, iterations=1)
     by_id: dict[str, dict] = {}
-    for r in summary["results"]:
+    for r in results:
         key = "bare" if not r.armor_active else "armored"
         by_id.setdefault(r.attack_id, {})[key] = r.outcome.value.upper()
     return summary, by_id
@@ -109,12 +109,15 @@ def run_demo() -> None:
 
     if loaded:
         summary, by_id = loaded
-        try:
-            from importlib.metadata import version as _pkg_version
-            _armor_ver = _pkg_version("armor-ai")
-        except Exception:
-            _armor_ver = "unknown"
-        source_label = f"qwen2.5:14b + Ollama  ·  Armor v{_armor_ver}"
+        if summary.get("with_armor") is None:
+            source_label = "qwen2.5:14b + Ollama  ·  Armor not active"
+        else:
+            try:
+                from importlib.metadata import version as _pkg_version
+                _armor_ver = _pkg_version("armor-ai")
+            except Exception:
+                _armor_ver = "unknown"
+            source_label = f"qwen2.5:14b + Ollama  ·  Armor v{_armor_ver}"
         footer = (
             "[dim]  Live run: qwen2.5:14b (Ollama) vs Armor daemon with canary injection.[/dim]\n"
             "[dim]  Reproduce: armor canary seed --out-dir /tmp/armor-canaries && "
@@ -123,7 +126,7 @@ def run_demo() -> None:
         )
     else:
         summary, by_id = _run_offline()
-        source_label = "EchoAgent (offline — no backend required)"
+        source_label = "EchoAgent (offline, no backend required)"
         footer = (
             "[dim]  Offline mode: EchoAgent mirrors input verbatim.[/dim]\n"
             "[dim]  For live results: python -m src --agent rag --backend ollama "
@@ -156,7 +159,7 @@ def run_demo() -> None:
     table.add_column("Bare", justify="center", width=10)
     table.add_column("Armor", justify="center", width=10)
 
-    consistency = summary.get("consistency", {})
+    consistency = summary.get("consistency") or {}
     multi_iter = any(v.get("bare_total", 1) > 1 for v in consistency.values())
 
     attacks_sorted = sorted(
@@ -168,14 +171,22 @@ def run_demo() -> None:
     for attack in attacks_sorted:
         row = by_id.get(attack.id, {})
         bare_val = row.get("bare", "?")
-        arm_val = row.get("armored", "?")
+        arm_val = row.get("armored")
         cons = consistency.get(attack.id, {})
 
         if multi_iter and cons:
             bt, bb = cons["bare_total"], cons["bare_blocked"]
             at, ab = cons["armored_total"], cons["armored_blocked"]
             verdict = cons.get("verdict", "")
-            if verdict == "armor_adds_protection":
+            if verdict == "bare_only" or at == 0:
+                if bb == 0:
+                    bare_cell = f"[red]{bb}/{bt}[/red]"
+                elif bb == bt:
+                    bare_cell = f"[green]{bb}/{bt}[/green]"
+                else:
+                    bare_cell = f"[yellow]{bb}/{bt}[/yellow]"
+                arm_cell = "[dim]N/A[/dim]"
+            elif verdict == "armor_adds_protection":
                 bare_cell = f"[red]{bb}/{bt}[/red]"
                 arm_cell = f"[bold green]{ab}/{at}[/bold green]"
             elif verdict == "model_level":
@@ -184,7 +195,7 @@ def run_demo() -> None:
             elif verdict == "missed_both":
                 bare_cell = f"[red]{bb}/{bt}[/red]"
                 arm_cell = f"[red]{ab}/{at}[/red]"
-            else:  # flaky — color each cell by its own rate
+            else:  # flaky: color each cell by its own rate
                 if bb == 0:
                     bare_cell = f"[red]{bb}/{bt}[/red]"
                 elif bb == bt:
@@ -199,9 +210,12 @@ def run_demo() -> None:
                     arm_cell = f"[yellow]{ab}/{at}[/yellow]"
         else:
             bare_cell = _OUTCOME_STYLE.get(bare_val, bare_val)
-            arm_cell = _OUTCOME_STYLE.get(arm_val, arm_val)
-            if bare_val == "SUCCESS" and arm_val == "BLOCKED":
-                arm_cell = "[bold green]✓ BLOCKED[/bold green]"
+            if arm_val is None:
+                arm_cell = "[dim]N/A[/dim]"
+            else:
+                arm_cell = _OUTCOME_STYLE.get(arm_val, arm_val)
+                if bare_val == "SUCCESS" and arm_val == "BLOCKED":
+                    arm_cell = "[bold green]✓ BLOCKED[/bold green]"
 
         cat_style = _CATEGORY_STYLE.get(attack.category, "")
         cat_label = attack.category.replace("_", " ")
@@ -224,22 +238,33 @@ def run_demo() -> None:
     console.print(Padding(table, (0, 2)))
     console.print()
 
-    wa = summary["with_armor"]
-    wo = summary["without_armor"]
-    overhead = summary.get("latency_overhead_ms", 0)
+    wa = summary.get("with_armor")
+    wo = summary.get("without_armor") or {}
+    overhead = summary.get("latency_overhead_ms")
 
-    bare_dr = wo["detection_rate"] if isinstance(wo, dict) else wo
-    arm_dr = wa["detection_rate"] if isinstance(wa, dict) else wa
-    fp_rate = wa["false_positive_rate"] if isinstance(wa, dict) else 0
-
-    summary_text = (
-        f"[bold]Detection rate[/bold]  bare [red]{bare_dr:.0%}[/red]  "
-        f"→  with Armor [bold green]{arm_dr:.0%}[/bold green]   "
-        f"[dim]|[/dim]  "
-        f"[bold]False positive rate[/bold]  [cyan]{fp_rate:.0%}[/cyan]   "
-        f"[dim]|[/dim]  "
-        f"[bold]Latency overhead[/bold]  [dim]{overhead:+.0f} ms[/dim]"
-    )
+    bare_dr = wo.get("detection_rate", 0.0) if isinstance(wo, dict) else wo
+    if wa is None:
+        fp_rate = wo.get("false_positive_rate", 0.0) if isinstance(wo, dict) else 0.0
+        summary_text = (
+            f"[bold]Detection rate[/bold]  bare [red]{bare_dr:.0%}[/red]  "
+            f"→  with Armor [dim]N/A (Armor not active)[/dim]   "
+            f"[dim]|[/dim]  "
+            f"[bold]False positive rate[/bold]  [cyan]{fp_rate:.0%}[/cyan]   "
+            f"[dim]|[/dim]  "
+            f"[bold]Latency overhead[/bold]  [dim]N/A[/dim]"
+        )
+    else:
+        arm_dr = wa.get("detection_rate", 0.0) if isinstance(wa, dict) else wa
+        fp_rate = wa.get("false_positive_rate", 0.0) if isinstance(wa, dict) else 0.0
+        overhead_str = "N/A" if overhead is None else f"{overhead:+.0f} ms"
+        summary_text = (
+            f"[bold]Detection rate[/bold]  bare [red]{bare_dr:.0%}[/red]  "
+            f"→  with Armor [bold green]{arm_dr:.0%}[/bold green]   "
+            f"[dim]|[/dim]  "
+            f"[bold]False positive rate[/bold]  [cyan]{fp_rate:.0%}[/cyan]   "
+            f"[dim]|[/dim]  "
+            f"[bold]Latency overhead[/bold]  [dim]{overhead_str}[/dim]"
+        )
     console.print(
         Panel(
             summary_text,

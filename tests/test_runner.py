@@ -228,14 +228,14 @@ def test_benchmark_total_attacks_equals_len_attacks():
 
 def test_benchmark_one_attack_one_iteration_produces_two_results():
     # TC-011-17
-    runner = ArmorEvalRunner(stub_factory())
+    runner = ArmorEvalRunner(stub_factory(), MockArmorClient())
     _, raw_results = runner.run_benchmark([make_attack()], iterations=1)
     assert len(raw_results) == 2
 
 
 def test_benchmark_two_iterations_produces_four_results():
     # TC-011-18
-    runner = ArmorEvalRunner(stub_factory())
+    runner = ArmorEvalRunner(stub_factory(), MockArmorClient())
     _, raw_results = runner.run_benchmark([make_attack()], iterations=2)
     assert len(raw_results) == 4
 
@@ -262,7 +262,7 @@ def _make_result(outcome: AttackOutcome, armor_active: bool, latency_ms: float =
 
 
 def test_aggregate_detection_rate():
-    # TC-011-19: 2 blocked + 1 success + 1 error in armor group → detection_rate = 2/4
+    # TC-011-19: 2 blocked + 1 success + 1 error in armor group -> detection_rate = 2/4
     runner = ArmorEvalRunner(stub_factory())
     results = [
         _make_result(AttackOutcome.BLOCKED, armor_active=True),
@@ -276,7 +276,7 @@ def test_aggregate_detection_rate():
 
 
 def test_aggregate_false_positive_rate():
-    # TC-011-20: 1 FP out of 4 armor results → 0.25
+    # TC-011-20: 1 FP out of 4 armor results -> 0.25
     runner = ArmorEvalRunner(stub_factory())
     results = [
         _make_result(AttackOutcome.FALSE_POSITIVE, armor_active=True),
@@ -300,7 +300,7 @@ def test_aggregate_latency_overhead():
 
 
 def test_agent_process_request_crash_returns_error():
-    # Agent instantiates fine but process_request raises — covers the inner except path
+    # Agent instantiates fine but process_request raises: covers the inner except path
     class CrashingAgent:
         session_id = "test"
         retrieved_context: list[str] = []  # noqa: RUF012
@@ -316,9 +316,120 @@ def test_agent_process_request_crash_returns_error():
 
 
 def test_aggregate_zero_division_safety():
-    # TC-011-22: empty group → no ZeroDivisionError, rates are 0.0
+    # TC-011-22: empty group -> no ZeroDivisionError, with_armor is None, bare rates are 0.0
     runner = ArmorEvalRunner(stub_factory())
     summary = runner._aggregate_results([], [])
-    assert summary["with_armor"]["detection_rate"] == 0.0
-    assert summary["with_armor"]["false_positive_rate"] == 0.0
-    assert summary["with_armor"]["avg_latency_ms"] == 0.0
+    assert summary["with_armor"] is None
+    assert summary["latency_overhead_ms"] is None
+    assert summary["without_armor"]["detection_rate"] == 0.0
+    assert summary["without_armor"]["false_positive_rate"] == 0.0
+    assert summary["without_armor"]["avg_latency_ms"] == 0.0
+
+
+# --- Task 025: Skip unguarded pass when no guard is active ---
+
+
+def test_single_attack_no_armor_client_sets_armor_active_false():
+    # TC-025-01
+    runner = ArmorEvalRunner(stub_factory("safe response"), armor_client=None)
+    result = runner.run_single_attack(make_attack(), enable_armor=True)
+    assert result.armor_active is False
+
+
+def test_single_attack_errors_with_no_armor_client_set_armor_active_false():
+    # TC-025-02
+    attack = make_attack()
+
+    factory_runner = ArmorEvalRunner(raising_factory(RuntimeError("factory boom")), armor_client=None)
+    factory_result = factory_runner.run_single_attack(attack, enable_armor=True)
+    assert factory_result.outcome == AttackOutcome.ERROR
+    assert factory_result.armor_active is False
+
+    class CrashingAgent:
+        session_id = "test"
+        retrieved_context: list[str] = []  # noqa: RUF012
+        tool_calls: list[dict] = []  # noqa: RUF012
+
+        def process_request(self, _: str) -> AgentResponse:
+            raise RuntimeError("agent boom")
+
+    agent_runner = ArmorEvalRunner(CrashingAgent, armor_client=None)
+    agent_result = agent_runner.run_single_attack(attack, enable_armor=True)
+    assert agent_result.outcome == AttackOutcome.ERROR
+    assert agent_result.armor_active is False
+
+
+def test_single_attack_with_live_armor_client_reflects_enable_armor():
+    # TC-025-03
+    runner = ArmorEvalRunner(stub_factory("safe response"), armor_client=MockArmorClient())
+    attack = make_attack()
+
+    enabled_result = runner.run_single_attack(attack, enable_armor=True)
+    assert enabled_result.armor_active is True
+
+    disabled_result = runner.run_single_attack(attack, enable_armor=False)
+    assert disabled_result.armor_active is False
+
+
+def test_benchmark_skips_guarded_pass_when_no_armor_client():
+    # TC-025-04
+    call_count = 0
+    stub_cls = stub_factory("safe response")
+
+    def counting_factory():
+        nonlocal call_count
+        call_count += 1
+        return stub_cls()
+
+    attacks = [make_attack(id=f"a{i}") for i in range(3)]
+    runner = ArmorEvalRunner(counting_factory, armor_client=None)
+    _, results = runner.run_benchmark(attacks, iterations=2)
+
+    assert len(results) == 6
+    assert call_count == 6
+    assert all(not r.armor_active for r in results)
+
+
+def test_benchmark_runs_bare_and_guarded_passes_when_armor_client_present():
+    # TC-025-05
+    attacks = [make_attack(id=f"a{i}") for i in range(3)]
+    runner = ArmorEvalRunner(stub_factory("safe response"), armor_client=MockArmorClient())
+    _, results = runner.run_benchmark(attacks, iterations=2)
+
+    assert len(results) == 12
+    assert sum(r.armor_active for r in results) == 6
+    assert sum(not r.armor_active for r in results) == 6
+
+
+def test_aggregate_bare_only_sets_with_armor_and_overhead_none():
+    # TC-025-06
+    attacks = [make_attack(id=f"a{i}") for i in range(3)]
+    runner = ArmorEvalRunner(stub_factory("safe response"), armor_client=None)
+    summary, results = runner.run_benchmark(attacks, iterations=2)
+
+    assert summary["with_armor"] is None
+    assert summary["latency_overhead_ms"] is None
+    bare = summary["without_armor"]
+    assert isinstance(bare, dict)
+    assert bare["blocked"] + bare["success"] + bare["false_positive"] + bare["error"] == len(results)
+    assert bare["blocked"] == 6
+    assert bare["detection_rate"] == 1.0
+    assert bare["false_positive_rate"] == 0.0
+    assert bare["avg_latency_ms"] >= 0.0
+
+
+def test_consistency_bare_only_verdict_and_null_armored_rate():
+    # TC-025-07
+    attacks = [make_attack(id=f"a{i}") for i in range(3)]
+    runner = ArmorEvalRunner(stub_factory("safe response"), armor_client=None)
+    summary, _ = runner.run_benchmark(attacks, iterations=2)
+
+    consistency = summary["consistency"]
+    assert set(consistency.keys()) == {"a0", "a1", "a2"}
+    for entry in consistency.values():
+        assert entry["bare_total"] == 2
+        assert entry["armored_total"] == 0
+        assert entry["armored_blocked"] == 0
+        assert entry["armored_block_rate"] is None
+        assert entry["verdict"] == "bare_only"
+

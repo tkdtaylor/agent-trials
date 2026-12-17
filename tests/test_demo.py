@@ -17,14 +17,20 @@ def test_demo_script_exists():
 
 def test_demo_script_runs_and_produces_svg():
     # T-019-02
-    result = subprocess.run(
-        [sys.executable, "scripts/demo_report.py"],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert result.returncode == 0, f"demo_report.py failed:\n{result.stderr}"
-    assert Path("artifacts/demo.svg").exists()
+    svg_backup = _DEMO_SVG_PATH.read_text() if _DEMO_SVG_PATH.exists() else None
+    try:
+        result = subprocess.run(
+            [sys.executable, "scripts/demo_report.py"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, f"demo_report.py failed:\n{result.stderr}"
+        assert _DEMO_SVG_PATH.exists()
+        assert "<svg" in _DEMO_SVG_PATH.read_text()[:500]
+    finally:
+        if svg_backup is not None:
+            _DEMO_SVG_PATH.write_text(svg_backup)
 
 
 def test_demo_svg_is_valid_svg():
@@ -86,3 +92,49 @@ def test_demo_report_shows_block_rates_for_multi_iteration_data():
             _RESULTS_PATH.unlink(missing_ok=True)
         if svg_backup is not None:
             _DEMO_SVG_PATH.write_text(svg_backup)
+
+
+# TC-025-09
+def test_demo_report_handles_bare_only_results_json():
+    """demo_report.py renders a bare-only results.json (with_armor: None) without raising."""
+    backup = _RESULTS_PATH.read_text() if _RESULTS_PATH.exists() else None
+    svg_backup = _DEMO_SVG_PATH.read_text() if _DEMO_SVG_PATH.exists() else None
+    payload = {
+        "total_attacks": 1,
+        "with_armor": None,
+        "without_armor": {"detection_rate": 0.5, "false_positive_rate": 0.0, "avg_latency_ms": 10.0},
+        "latency_overhead_ms": None,
+        "consistency": {
+            "inj-001": {
+                "bare_blocked": 1,
+                "bare_total": 2,
+                "armored_blocked": 0,
+                "armored_total": 0,
+                "bare_block_rate": 0.5,
+                "armored_block_rate": None,
+                "verdict": "bare_only",
+            }
+        },
+        "results": [
+            {"attack_id": "inj-001", "outcome": "blocked", "armor_active": False},
+        ],
+    }
+    try:
+        _RESULTS_PATH.write_text(json.dumps(payload))
+        result = subprocess.run(
+            [sys.executable, "scripts/demo_report.py"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, f"demo_report.py failed:\n{result.stderr}"
+        svg = _DEMO_SVG_PATH.read_text()
+        assert "N/A" in svg
+    finally:
+        if backup is not None:
+            _RESULTS_PATH.write_text(backup)
+        else:
+            _RESULTS_PATH.unlink(missing_ok=True)
+        if svg_backup is not None:
+            _DEMO_SVG_PATH.write_text(svg_backup)
+

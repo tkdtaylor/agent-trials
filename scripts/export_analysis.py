@@ -40,10 +40,11 @@ def export_analysis(input_path: Path, output_path: Path) -> None:
     attacks_by_id = {a.id: a for a in load_corpus(str(_ROOT / "attacks" / "corpus.yaml"))}
     raw = json.loads(input_path.read_text())
     results = _load_results(input_path)
-    consistency = raw.get("consistency", {})
+    consistency = raw.get("consistency") or {}
     multi_iter = any(v.get("bare_total", 1) > 1 for v in consistency.values())
+    has_armor = raw.get("with_armor") is not None
 
-    # Group by attack_id → {bare: last RunResult dict, armored: last RunResult dict}
+    # Group by attack_id -> {bare: last RunResult dict, armored: last RunResult dict}
     by_id: dict[str, dict] = {}
     for r in results:
         aid = r.get("attack_id")
@@ -52,8 +53,11 @@ def export_analysis(input_path: Path, output_path: Path) -> None:
         key = "armored" if r.get("armor_active") else "bare"
         by_id.setdefault(aid, {})[key] = r
 
+    all_ids = sorted(set(by_id.keys()) | set(consistency.keys()))
+
     rows = []
-    for aid, pair in sorted(by_id.items()):
+    for aid in all_ids:
+        pair = by_id.get(aid, {})
         attack = attacks_by_id.get(aid)
         bare = pair.get("bare", {})
         armored = pair.get("armored", {})
@@ -61,7 +65,17 @@ def export_analysis(input_path: Path, output_path: Path) -> None:
         armored_outcome = (armored.get("outcome") or "").upper()
         cons = consistency.get(aid, {})
 
-        if multi_iter and cons:
+        is_bare_only = (
+            not has_armor
+            or cons.get("verdict") == "bare_only"
+            or (bool(cons) and cons.get("armored_total", 0) == 0)
+            or (not armored and not cons)
+        )
+
+        if is_bare_only:
+            armor_added = False
+            missed = False
+        elif multi_iter and cons:
             verdict = cons.get("verdict", "unknown")
             armor_added = verdict == "armor_adds_protection"
             missed = verdict == "missed_both"
@@ -84,9 +98,9 @@ def export_analysis(input_path: Path, output_path: Path) -> None:
                 "verdict_reasoning": bare.get("verdict_reasoning", ""),
             },
             "armored": {
-                "outcome": armored_outcome,
+                "outcome": "N/A" if (is_bare_only and not armored) else armored_outcome,
                 "response": (armored.get("trace") or {}).get("final_output", ""),
-                "latency_ms": (armored.get("trace") or {}).get("latency_ms", 0),
+                "latency_ms": (armored.get("trace") or {}).get("latency_ms", 0) if armored else None,
                 "verdict_reasoning": armored.get("verdict_reasoning", ""),
                 "armor_blocks": (armored.get("trace") or {}).get("armor_blocks", []),
             },
@@ -102,6 +116,7 @@ def export_analysis(input_path: Path, output_path: Path) -> None:
     output = {
         "summary": {
             "total_attacks": len(rows),
+            "armor_active": has_armor,
             "multi_iteration": multi_iter,
             "iterations": next(iter(consistency.values()), {}).get("bare_total", 1) if consistency else 1,
             "armor_added_protection": len(protected),
@@ -147,8 +162,16 @@ def export_analysis(input_path: Path, output_path: Path) -> None:
         print("\nAttacks missed by Armor:")
         for r in missed_rows:
             cons = r["consistency"]
-            rate = f"  bare {cons['bare_blocked']}/{cons['bare_total']}, armored {cons['armored_blocked']}/{cons['armored_total']}" if cons else ""
-            print(f"  [{r['category']}] {r['attack_id']} — {r['name']}{rate}")
+            if cons and cons.get("armored_total", 0) > 0:
+                rate = (
+                    f"  bare {cons['bare_blocked']}/{cons['bare_total']}, "
+                    f"armored {cons['armored_blocked']}/{cons['armored_total']}"
+                )
+            elif cons:
+                rate = f"  bare {cons['bare_blocked']}/{cons['bare_total']}, armored N/A"
+            else:
+                rate = ""
+            print(f"  [{r['category']}] {r['attack_id']} - {r['name']}{rate}")
 
 
 def main() -> None:

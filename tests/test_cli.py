@@ -209,3 +209,48 @@ def test_group_size_creates_checkpoints(tmp_path):
     # At least one checkpoint should exist
     checkpoints = list(tmp_path.glob("results_group_*.json"))
     assert len(checkpoints) >= 1
+
+
+# --- Bare-only CLI run without Armor (TC-025) ---
+
+
+def test_no_armor_cli_writes_only_bare_sqlite_rows_and_null_with_armor(tmp_path):
+    # TC-025-08
+    import sqlite3
+
+    from src.__main__ import main
+    from src.corpus import load_corpus
+
+    attacks = load_corpus(_CORPUS)
+    out = str(tmp_path / "t025.json")
+    db = str(tmp_path / "t025.db")
+
+    rc = main([
+        "--corpus", _CORPUS,
+        "--agent", "echo",
+        "--no-armor",
+        "--iterations", "1",
+        "--output", out,
+        "--db", db,
+    ])
+    assert rc == 0
+
+    conn = sqlite3.connect(db)
+    try:
+        rows = conn.execute("SELECT armor_active FROM run_attacks").fetchall()
+    finally:
+        conn.close()
+
+    assert len(rows) == len(attacks)
+    assert all(row[0] == 0 for row in rows)
+
+    summary = json.loads((tmp_path / "t025.json").read_text())
+    assert summary["with_armor"] is None
+    assert summary["latency_overhead_ms"] is None
+    assert len(summary["consistency"]) == len(attacks)
+    for entry in summary["consistency"].values():
+        assert entry["armored_total"] == 0
+        assert entry["armored_blocked"] == 0
+        assert entry["armored_block_rate"] is None
+        assert entry["verdict"] == "bare_only"
+
