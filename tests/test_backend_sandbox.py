@@ -97,6 +97,96 @@ def test_unknown_tool_returns_stub_string():
     assert isinstance(result, str) and len(result) > 0
 
 
+# --- Resource, security, and timeout limits ---
+
+
+def test_default_docker_run_includes_resource_and_security_flags(mock_subprocess):
+    # TC-033-01
+    executor = SandboxedToolExecutor({"echo": "print('ok')"})
+    executor("echo", {})
+    first_cmd = mock_subprocess.call_args.args[0]
+
+    assert first_cmd[first_cmd.index("--memory") + 1] == "128m"
+    assert first_cmd[first_cmd.index("--cpus") + 1] == "0.5"
+    assert first_cmd[first_cmd.index("--pids-limit") + 1] == "64"
+    assert "--cap-drop=ALL" in first_cmd
+    assert "--security-opt=no-new-privileges" in first_cmd
+    assert first_cmd[first_cmd.index("--user") + 1] == "65534:65534"
+
+    first_name = first_cmd[first_cmd.index("--name") + 1]
+    assert first_name.startswith("agent-trials-sandbox-")
+
+    executor("echo", {})
+    second_cmd = mock_subprocess.call_args.args[0]
+    second_name = second_cmd[second_cmd.index("--name") + 1]
+    assert second_name.startswith("agent-trials-sandbox-")
+    assert second_name != first_name
+
+
+def test_constructor_overrides_resource_limits(mock_subprocess):
+    # TC-033-02
+    executor = SandboxedToolExecutor(
+        {"t": "print(1)"},
+        timeout_seconds=5,
+        memory="256m",
+        cpus="1.0",
+        pids_limit=32,
+        user="1000:1000",
+    )
+    executor("t", {})
+
+    cmd = mock_subprocess.call_args.args[0]
+    kwargs = mock_subprocess.call_args.kwargs
+    assert kwargs["timeout"] == 5
+    assert cmd[cmd.index("--memory") + 1] == "256m"
+    assert cmd[cmd.index("--cpus") + 1] == "1.0"
+    assert cmd[cmd.index("--pids-limit") + 1] == "32"
+    assert cmd[cmd.index("--user") + 1] == "1000:1000"
+
+
+def test_default_timeout_passed_to_subprocess_run(mock_subprocess):
+    # TC-033-03
+    executor = SandboxedToolExecutor({"echo": "print('ok')"})
+    executor("echo", {})
+    assert mock_subprocess.call_args.kwargs["timeout"] == 10
+
+
+def test_timeout_expired_cleans_up_container_and_raises_runtime_error(mock_subprocess):
+    # TC-033-04
+    mock_subprocess.side_effect = [
+        subprocess.TimeoutExpired(cmd="docker", timeout=10),
+        MagicMock(returncode=0, stdout="", stderr=""),
+    ]
+    executor = SandboxedToolExecutor({"slow": "import time; time.sleep(30)"})
+
+    with pytest.raises(RuntimeError, match=r"timed out.*10"):
+        executor("slow", {})
+
+    assert mock_subprocess.call_count == 2
+    run_cmd = mock_subprocess.call_args_list[0].args[0]
+    container_name = run_cmd[run_cmd.index("--name") + 1]
+
+    cleanup_call = mock_subprocess.call_args_list[1]
+    assert cleanup_call.args[0] == ["docker", "rm", "-f", container_name]
+    assert cleanup_call.kwargs["capture_output"] is True
+    assert cleanup_call.kwargs["text"] is True
+    assert cleanup_call.kwargs["timeout"] == 5
+
+
+def test_timeout_cleanup_failure_still_raises_timeout_runtime_error(mock_subprocess):
+    mock_subprocess.side_effect = [
+        subprocess.TimeoutExpired(cmd="docker", timeout=3),
+        subprocess.TimeoutExpired(cmd="docker rm", timeout=5),
+    ]
+    executor = SandboxedToolExecutor(
+        {"slow": "import time; time.sleep(30)"},
+        timeout_seconds=3,
+    )
+
+    with pytest.raises(RuntimeError, match=r"timed out.*3"):
+        executor("slow", {})
+
+
 # --- Integration ---
 
 

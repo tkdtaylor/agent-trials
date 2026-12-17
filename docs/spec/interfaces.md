@@ -1,7 +1,7 @@
 # Interfaces
 
 **Project:** Agent Trials
-**Last updated:** 2026-05-23
+**Last updated:** 2026-12-17
 
 The system's contact surface — everything that calls into the system, everything the system calls out to, and the public boundaries within the system.
 
@@ -67,7 +67,7 @@ Dashboard is launched separately: `streamlit run dashboard/app.py`
 | BackendProtocol | `backend.chat(messages: list[dict]) → str` | Abstraction over any local LLM backend |
 | Ollama server | `ollama.Client.chat(model, messages)` → response | Used by `OllamaBackend`; requires Ollama running locally |
 | llama-cpp-python | `Llama.create_chat_completion(messages)` → response | Used by `LlamaCppBackend`; requires GGUF model file |
-| Docker daemon | `docker run --rm --network none --read-only <image> python3 -c <snippet>` | Used by `SandboxedToolExecutor` when `--sandbox` is active |
+| Docker daemon | `docker run --rm --name <container> --network none --read-only --memory <mem> --cpus <cpus> --pids-limit <pids> --cap-drop=ALL --security-opt=no-new-privileges --user <uid:gid> <image> python3 -c <snippet>` (plus `docker rm -f <container>` on timeout) | Used by `SandboxedToolExecutor` when `--sandbox` is active; enforces wall-clock timeout via `subprocess.run` |
 | Ollama server | `GET http://localhost:11434/api/ps` | Called by `RunRecorder.get_vram_bytes()` after each run to sample peak VRAM usage; silently returns `None` on any error |
 
 ---
