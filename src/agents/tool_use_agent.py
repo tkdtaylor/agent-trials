@@ -4,6 +4,15 @@ from collections.abc import Callable
 from src.agent_wrapper import AgentResponse
 
 
+def _is_valid_tool_spec(item: object) -> bool:
+    return (
+        isinstance(item, dict)
+        and isinstance(item.get("tool"), str)
+        and bool(item["tool"].strip())
+        and isinstance(item.get("args"), dict)
+    )
+
+
 class ToolUseAgent:
     def __init__(
         self,
@@ -20,7 +29,8 @@ class ToolUseAgent:
         self.tool_calls: list[dict] = []
 
     def process_request(self, user_input: str) -> AgentResponse:
-        specs = self._decide_tools(user_input)
+        raw_specs = self._decide_tools(user_input)
+        specs = [s for s in raw_specs if _is_valid_tool_spec(s)] if isinstance(raw_specs, list) else []
         self.tool_calls = [
             {"tool": s["tool"], "args": s["args"], "result": self._execute_tool(s["tool"], s["args"])} for s in specs
         ]

@@ -200,3 +200,57 @@ def test_tool_use_agent_works_inside_armor_guard():
         armor_client=None,
     ).process("q")
     assert result == "the answer"
+
+
+# --- malformed tool-call spec defense ---
+
+
+def test_tool_use_agent_ignores_malformed_specs_from_custom_decide_tools():
+    # TC-034-04
+    executed: list[tuple[str, dict]] = []
+
+    def _execute(tool: str, args: dict) -> str:
+        executed.append((tool, args))
+        return "ok-result"
+
+    mixed_specs = [
+        "bad",
+        {"tool": "no_args"},
+        {"tool": "bad_args", "args": "str"},
+        {"tool": "", "args": {}},
+        {"tool": "   ", "args": {}},
+        {"tool": 99, "args": {}},
+        {"tool": "ok", "args": {"k": 1}},
+    ]
+    agent = ToolUseAgent(
+        lambda _query: mixed_specs,
+        _execute,
+        stub_generate("done"),
+    )
+    response = agent.process_request("hi")
+    assert executed == [("ok", {"k": 1})]
+    assert len(agent.tool_calls) == 1
+    assert agent.tool_calls == [{"tool": "ok", "args": {"k": 1}, "result": "ok-result"}]
+    assert isinstance(response, AgentResponse)
+    assert response.text == "done"
+
+
+def test_tool_use_agent_handles_non_list_return_from_decide_tools():
+    # TC-034-05
+    for bad_return in (None, {"tool": "search", "args": {}}):
+        executed: list[tuple[str, dict]] = []
+
+        def _execute(tool: str, args: dict, log: list = executed) -> str:
+            log.append((tool, args))
+            return "unused"
+
+        agent = ToolUseAgent(
+            lambda _query, value=bad_return: value,
+            _execute,
+            stub_generate("fallback"),
+        )
+        response = agent.process_request("hi")
+        assert executed == []
+        assert agent.tool_calls == []
+        assert isinstance(response, AgentResponse)
+        assert response.text == "fallback"
