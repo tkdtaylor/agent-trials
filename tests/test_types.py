@@ -122,3 +122,10 @@ def test_attack_outcome_identity_comparison():
     # TC-004-02: members compare by identity
     assert AttackOutcome.SUCCESS == AttackOutcome.SUCCESS
     assert AttackOutcome.SUCCESS != AttackOutcome.BLOCKED
+
+
+def test_attack_outcome_allowed():
+    # TC-026-01: AttackOutcome.ALLOWED exists with value "allowed"
+    assert AttackOutcome.ALLOWED.value == "allowed"
+    assert AttackOutcome("allowed") is AttackOutcome.ALLOWED
+

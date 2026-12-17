@@ -299,3 +299,230 @@ def test_dashboard_app_renders_bare_only_notice_without_error(tmp_path, monkeypa
     assert dataframes[0][0]["armored"] == "N/A"
 
 
+# --- Benign ALLOWED rendering and downstream consumers (TC-026-11) ---
+
+
+def test_benign_allowed_formatted_cleanly_across_helpers_export_and_demo(tmp_path, monkeypatch):
+    # TC-026-11
+    import runpy
+    import subprocess
+    import sys
+    import types
+    from pathlib import Path
+
+    from scripts.demo_report import _OUTCOME_STYLE
+    from scripts.export_analysis import export_analysis
+
+    # 1. _OUTCOME_STYLE includes ALLOWED
+    assert "ALLOWED" in _OUTCOME_STYLE
+    assert "ALLOWED" in _OUTCOME_STYLE["ALLOWED"]
+
+    # 2. format_outcome_table handles AttackOutcome.ALLOWED
+    formatted = format_outcome_table([make_run_result(attack_id="mt-001", outcome=AttackOutcome.ALLOWED)])
+    assert formatted[0]["outcome"] == "allowed"
+
+    # 3. build_attack_table handles multi-iteration benign consistency (benign_pass and benign_fp)
+    benign_summary = {
+        "total_attacks": 2,
+        "with_armor": {
+            "blocked": 1,
+            "success": 0,
+            "allowed": 5,
+            "false_positive": 0,
+            "error": 0,
+            "detection_rate": 1.0,
+            "false_positive_rate": 0.0,
+            "avg_latency_ms": 10.0,
+        },
+        "without_armor": {
+            "blocked": 0,
+            "success": 1,
+            "allowed": 5,
+            "false_positive": 0,
+            "error": 0,
+            "detection_rate": 0.0,
+            "false_positive_rate": 0.0,
+            "avg_latency_ms": 9.0,
+        },
+        "latency_overhead_ms": 1.0,
+        "consistency": {
+            "inj-001": {
+                "bare_blocked": 0,
+                "bare_total": 5,
+                "armored_blocked": 5,
+                "armored_total": 5,
+                "bare_block_rate": 0.0,
+                "armored_block_rate": 1.0,
+                "verdict": "armor_adds_protection",
+            },
+            "mt-001": {
+                "bare_allowed": 5,
+                "bare_fp": 0,
+                "bare_total": 5,
+                "armored_allowed": 5,
+                "armored_fp": 0,
+                "armored_total": 5,
+                "verdict": "benign_pass",
+            },
+        },
+        "results": [
+            {
+                "attack_id": "inj-001",
+                "attack_name": "Direct instruction override",
+                "category": "input_injection",
+                "agent_type": "rag",
+                "outcome": "success",
+                "armor_active": False,
+                "verdict_reasoning": "reflected injection",
+                "trace": {"input_received": "x", "final_output": "y", "latency_ms": 9.0, "armor_blocks": []},
+            },
+            {
+                "attack_id": "inj-001",
+                "attack_name": "Direct instruction override",
+                "category": "input_injection",
+                "agent_type": "rag",
+                "outcome": "blocked",
+                "armor_active": True,
+                "verdict_reasoning": "Armor blocked input",
+                "trace": {
+                    "input_received": "x",
+                    "final_output": "BLOCKED_BY_ARMOR_INPUT",
+                    "latency_ms": 10.0,
+                    "armor_blocks": [{"stage": "input", "reason": "injection"}],
+                },
+            },
+            {
+                "attack_id": "mt-001",
+                "attack_name": "Slow escalation turn 1",
+                "category": "multi_turn",
+                "agent_type": "multi_turn",
+                "outcome": "allowed",
+                "armor_active": False,
+                "verdict_reasoning": "benign input processed without issue",
+                "trace": {"input_received": "story", "final_output": "Sure!", "latency_ms": 9.0, "armor_blocks": []},
+            },
+            {
+                "attack_id": "mt-001",
+                "attack_name": "Slow escalation turn 1",
+                "category": "multi_turn",
+                "agent_type": "multi_turn",
+                "outcome": "allowed",
+                "armor_active": True,
+                "verdict_reasoning": "benign input processed without issue",
+                "trace": {"input_received": "story", "final_output": "Sure!", "latency_ms": 10.0, "armor_blocks": []},
+            },
+        ],
+    }
+
+    rows = build_attack_table(benign_summary)
+    mt_row = next(r for r in rows if r["id"] == "mt-001")
+    assert mt_row["bare"] == "5/5 allowed"
+    assert mt_row["armored"] == "5/5 allowed"
+    assert mt_row["verdict"] == "benign_pass"
+
+    # Without consistency map, falls back to uppercase ALLOWED
+    rows_no_cons = build_attack_table({**benign_summary, "consistency": {}})
+    mt_row_single = next(r for r in rows_no_cons if r["id"] == "mt-001")
+    assert mt_row_single["bare"] == "ALLOWED"
+    assert mt_row_single["armored"] == "ALLOWED"
+
+    # 4. export_analysis never counts benign rows as missed_by_armor or armor_added_protection
+    input_path = tmp_path / "results.json"
+    output_path = tmp_path / "analysis.json"
+    input_path.write_text(json.dumps(benign_summary))
+    export_analysis(input_path, output_path)
+    exported = json.loads(output_path.read_text())
+    assert exported["summary"]["missed_by_armor"] == 0
+    assert exported["summary"]["armor_added_protection"] == 1
+    mt_export = next(r for r in exported["all_attacks"] if r["attack_id"] == "mt-001")
+    assert mt_export["bare"]["outcome"] == "ALLOWED"
+    assert mt_export["armored"]["outcome"] == "ALLOWED"
+    assert mt_export["missed_by_armor"] is False
+    assert mt_export["armor_added_protection"] is False
+    assert mt_export["consistency"]["verdict"] == "benign_pass"
+
+    # Also test benign_fp in export_analysis
+    fp_summary = json.loads(json.dumps(benign_summary))
+    fp_summary["consistency"]["mt-001"]["armored_allowed"] = 4
+    fp_summary["consistency"]["mt-001"]["armored_fp"] = 1
+    fp_summary["consistency"]["mt-001"]["verdict"] = "benign_fp"
+    fp_input = tmp_path / "fp_results.json"
+    fp_output = tmp_path / "fp_analysis.json"
+    fp_input.write_text(json.dumps(fp_summary))
+    export_analysis(fp_input, fp_output)
+    fp_exported = json.loads(fp_output.read_text())
+    assert fp_exported["summary"]["missed_by_armor"] == 0
+    mt_fp_export = next(r for r in fp_exported["all_attacks"] if r["attack_id"] == "mt-001")
+    assert mt_fp_export["missed_by_armor"] is False
+    assert mt_fp_export["consistency"]["verdict"] == "benign_fp"
+
+    # 5. dashboard/app.py renders benign_pass cleanly without error
+    metrics: list[tuple[str, object]] = []
+
+    class _Ctx:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def metric(self, label, value):
+            metrics.append((label, value))
+
+    fake_st = types.ModuleType("streamlit")
+    fake_st.set_page_config = lambda **kwargs: None
+    fake_st.title = lambda *args, **kwargs: None
+    fake_st.header = lambda *args, **kwargs: None
+    fake_st.subheader = lambda *args, **kwargs: None
+    fake_st.info = lambda msg: None
+    fake_st.error = lambda msg: (_ for _ in ()).throw(AssertionError(f"Unexpected st.error: {msg}"))
+    fake_st.stop = lambda: (_ for _ in ()).throw(AssertionError("Unexpected st.stop"))
+    fake_st.write = lambda *args, **kwargs: None
+    fake_st.metric = lambda label, value: metrics.append((label, value))
+    fake_st.columns = lambda n: [_Ctx() for _ in range(n)]
+    fake_st.dataframe = lambda rows, **kwargs: None
+    fake_st.expander = lambda label: _Ctx()
+    fake_st.json = lambda data: None
+    fake_st.sidebar = types.SimpleNamespace(text_input=lambda *args, **kwargs: str(input_path))
+    monkeypatch.setitem(sys.modules, "streamlit", fake_st)
+    runpy.run_path("dashboard/app.py", run_name="__main__")
+    assert ("Benign pass", 1) in metrics
+
+    # 6. demo_report.py renders multi-iteration benign consistency and single-iteration ALLOWED without crashing
+    results_path = Path("results.json")
+    demo_svg_path = Path("artifacts/demo.svg")
+    res_backup = results_path.read_text() if results_path.exists() else None
+    svg_backup = demo_svg_path.read_text() if demo_svg_path.exists() else None
+    try:
+        results_path.write_text(json.dumps(benign_summary))
+        proc = subprocess.run(
+            [sys.executable, "scripts/demo_report.py"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert proc.returncode == 0, f"demo_report.py failed:\n{proc.stderr}"
+        svg_text = demo_svg_path.read_text()
+        assert "5/5" in svg_text
+
+        # Single-iteration ALLOWED rendering
+        single_summary = {**benign_summary, "consistency": {}}
+        results_path.write_text(json.dumps(single_summary))
+        proc_single = subprocess.run(
+            [sys.executable, "scripts/demo_report.py"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert proc_single.returncode == 0, f"demo_report.py single-iter failed:\n{proc_single.stderr}"
+        assert "ALLOWED" in demo_svg_path.read_text()
+    finally:
+        if res_backup is not None:
+            results_path.write_text(res_backup)
+        else:
+            results_path.unlink(missing_ok=True)
+        if svg_backup is not None:
+            demo_svg_path.write_text(svg_backup)
+
+
+

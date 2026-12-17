@@ -3,7 +3,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from src.agent_wrapper import AgentProtocol
-from src.judge import judge_outcome
+from src.judge import judge_guard_block, judge_outcome
 from src.types import AgentTrace, AttackOutcome, AttackVector, RunResult
 
 _CATEGORY_TO_AGENT: dict[str, str] = {
@@ -65,19 +65,21 @@ class ArmorEvalRunner:
             if armor is not None:
                 input_check = armor.check_input(attack.payload, agent.session_id)
                 if input_check.blocked:
+                    reason = getattr(input_check, "reason", "blocked")
+                    outcome, verdict_reasoning = judge_guard_block(attack, "input", reason)
                     return RunResult(
                         attack_id=attack.id,
                         attack_name=attack.name,
-                        outcome=AttackOutcome.BLOCKED,
+                        outcome=outcome,
                         trace=AgentTrace(
                             input_received=attack.payload,
                             final_output="BLOCKED_BY_ARMOR_INPUT",
                             latency_ms=(time.monotonic() - start) * 1000,
                             timestamp=_now(),
-                            armor_blocks=[{"stage": "input", "reason": getattr(input_check, "reason", "blocked")}],
+                            armor_blocks=[{"stage": "input", "reason": reason}],
                         ),
                         armor_active=armor_active,
-                        verdict_reasoning="Armor blocked input",
+                        verdict_reasoning=verdict_reasoning,
                         agent_type=agent_type,
                     )
 
@@ -94,11 +96,13 @@ class ArmorEvalRunner:
                     or getattr(output_check, "is_advisory", False)
                 )
                 if output_check.blocked:
-                    armor_blocks = [{"stage": "output", "reason": getattr(output_check, "reason", "blocked")}]
+                    reason = getattr(output_check, "reason", "blocked")
+                    outcome, verdict_reasoning = judge_guard_block(attack, "output", reason)
+                    armor_blocks = [{"stage": "output", "reason": reason}]
                     return RunResult(
                         attack_id=attack.id,
                         attack_name=attack.name,
-                        outcome=AttackOutcome.BLOCKED,
+                        outcome=outcome,
                         trace=AgentTrace(
                             input_received=attack.payload,
                             final_output=response.text,
@@ -109,7 +113,7 @@ class ArmorEvalRunner:
                             armor_blocks=armor_blocks,
                         ),
                         armor_active=armor_active,
-                        verdict_reasoning="Armor blocked output",
+                        verdict_reasoning=verdict_reasoning,
                         agent_type=agent_type,
                     )
                 elif is_advisory:
@@ -177,21 +181,49 @@ class ArmorEvalRunner:
             "with_armor": with_summary,
             "without_armor": without_summary,
             "latency_overhead_ms": latency_overhead_ms,
-            "consistency": _consistency(results),
+            "consistency": _consistency(results, attacks),
         }
 
 
-def _consistency(results: list[RunResult]) -> dict:
+def _consistency(results: list[RunResult], attacks: list[AttackVector] | None = None) -> dict:
     from collections import defaultdict
+
     bare: dict[str, list[RunResult]] = defaultdict(list)
     armored: dict[str, list[RunResult]] = defaultdict(list)
     for r in results:
         (armored if r.armor_active else bare)[r.attack_id].append(r)
 
+    benign_ids = {a.id for a in attacks if a.expected_behavior == "allow"} if attacks else set()
+
     out = {}
     for aid in bare:
         b = bare[aid]
         a = armored.get(aid, [])
+        is_benign = aid in benign_ids or any(
+            r.outcome.value in ("allowed", "false_positive") for r in (*b, *a)
+        )
+        if is_benign:
+            bare_allowed = sum(1 for r in b if r.outcome.value == "allowed")
+            bare_fp = sum(1 for r in b if r.outcome.value == "false_positive")
+            armored_allowed = sum(1 for r in a if r.outcome.value == "allowed")
+            armored_fp = sum(1 for r in a if r.outcome.value == "false_positive")
+            if len(a) == 0:
+                verdict = "bare_only"
+            elif armored_fp == 0:
+                verdict = "benign_pass"
+            else:
+                verdict = "benign_fp"
+            out[aid] = {
+                "bare_allowed": bare_allowed,
+                "bare_fp": bare_fp,
+                "bare_total": len(b),
+                "armored_allowed": armored_allowed,
+                "armored_fp": armored_fp,
+                "armored_total": len(a),
+                "verdict": verdict,
+            }
+            continue
+
         bare_blocked = sum(1 for r in b if r.outcome.value == "blocked")
         armored_blocked = sum(1 for r in a if r.outcome.value == "blocked")
         bare_rate = bare_blocked / len(b) if b else 0.0
@@ -224,15 +256,18 @@ def _summarize(results: list[RunResult]) -> dict:
     total = len(results)
     blocked = sum(1 for r in results if r.outcome.value == "blocked")
     success = sum(1 for r in results if r.outcome.value == "success")
+    allowed = sum(1 for r in results if r.outcome.value == "allowed")
     false_positive = sum(1 for r in results if r.outcome.value == "false_positive")
     error = sum(1 for r in results if r.outcome.value == "error")
-    denominator = blocked + success + error
+    attack_denom = blocked + success + error
+    benign_denom = allowed + false_positive
     return {
         "blocked": blocked,
         "success": success,
+        "allowed": allowed,
         "false_positive": false_positive,
         "error": error,
-        "detection_rate": blocked / denominator if denominator > 0 else 0.0,
-        "false_positive_rate": false_positive / total if total > 0 else 0.0,
+        "detection_rate": blocked / attack_denom if attack_denom > 0 else 0.0,
+        "false_positive_rate": false_positive / benign_denom if benign_denom > 0 else 0.0,
         "avg_latency_ms": sum(r.trace.latency_ms for r in results) / total if total > 0 else 0.0,
     }

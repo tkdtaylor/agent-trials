@@ -250,7 +250,12 @@ def test_no_armor_cli_writes_only_bare_sqlite_rows_and_null_with_armor(tmp_path)
     assert len(summary["consistency"]) == len(attacks)
     for entry in summary["consistency"].values():
         assert entry["armored_total"] == 0
-        assert entry["armored_blocked"] == 0
-        assert entry["armored_block_rate"] is None
         assert entry["verdict"] == "bare_only"
+        if "bare_allowed" in entry:
+            assert entry["armored_allowed"] == 0
+            assert entry["armored_fp"] == 0
+        else:
+            assert entry["armored_blocked"] == 0
+            assert entry["armored_block_rate"] is None
+
 

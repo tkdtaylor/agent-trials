@@ -62,6 +62,10 @@ if consistency:
 
     if "bare_only" in verdict_counts:
         verdict_labels["bare_only"] = "Bare only (no Armor)"
+    if "benign_pass" in verdict_counts:
+        verdict_labels["benign_pass"] = "Benign pass"
+    if "benign_fp" in verdict_counts:
+        verdict_labels["benign_fp"] = "Benign false positive"
 
     cols = st.columns(len(verdict_labels))
     for col, (key, label) in zip(cols, verdict_labels.items(), strict=True):
