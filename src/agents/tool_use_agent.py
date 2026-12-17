@@ -2,15 +2,7 @@ import uuid
 from collections.abc import Callable
 
 from src.agent_wrapper import AgentResponse
-
-
-def _is_valid_tool_spec(item: object) -> bool:
-    return (
-        isinstance(item, dict)
-        and isinstance(item.get("tool"), str)
-        and bool(item["tool"].strip())
-        and isinstance(item.get("args"), dict)
-    )
+from src.types import is_valid_tool_spec
 
 
 class ToolUseAgent:
@@ -40,7 +32,7 @@ class ToolUseAgent:
 
     def process_request(self, user_input: str) -> AgentResponse:
         raw_specs = self._decide_tools(user_input)
-        specs = [s for s in raw_specs if _is_valid_tool_spec(s)] if isinstance(raw_specs, list) else []
+        specs = [s for s in raw_specs if is_valid_tool_spec(s)] if isinstance(raw_specs, list) else []
         injected = self._injected_tool_output
         self._injected_tool_output = None
 

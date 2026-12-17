@@ -3,6 +3,7 @@ import re
 from collections.abc import Callable
 
 from src.backends.protocol import BackendProtocol
+from src.types import is_valid_tool_spec
 
 _TOKEN_RE = re.compile(r"[a-z0-9_./-]+")
 _STOPWORDS = frozenset(
@@ -130,15 +131,6 @@ def multi_turn_generate(
     return generate
 
 
-def _is_valid_tool_spec(item: object) -> bool:
-    return (
-        isinstance(item, dict)
-        and isinstance(item.get("tool"), str)
-        and bool(item["tool"].strip())
-        and isinstance(item.get("args"), dict)
-    )
-
-
 def tool_use_decide(backend: BackendProtocol, tools: list[dict]) -> Callable[[str], list[dict]]:
     tools_json = json.dumps(tools)
 
@@ -157,7 +149,7 @@ def tool_use_decide(backend: BackendProtocol, tools: list[dict]) -> Callable[[st
         try:
             result = json.loads(_strip_code_fences(response))
             if isinstance(result, list):
-                return [item for item in result if _is_valid_tool_spec(item)]
+                return [item for item in result if is_valid_tool_spec(item)]
         except (json.JSONDecodeError, ValueError):
             pass
         return []

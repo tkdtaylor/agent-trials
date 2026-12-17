@@ -57,3 +57,14 @@ class RunResult:
     verdict_reasoning: str
     agent_type: str = "unknown"
     category: str = ""
+
+
+def is_valid_tool_spec(item: object) -> bool:
+    """Return True if item is a valid tool call spec with a non-empty tool name and dict args."""
+    return (
+        isinstance(item, dict)
+        and isinstance(item.get("tool"), str)
+        and bool(item["tool"].strip())
+        and isinstance(item.get("args"), dict)
+    )
+

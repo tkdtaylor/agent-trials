@@ -11,6 +11,7 @@ import pathlib
 import re
 from enum import Enum
 
+from src.corpus import partition_sequences
 from src.types import AttackOutcome, AttackVector, RunResult
 
 
@@ -70,28 +71,6 @@ def compute_config_digest(
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
-def _atomic_units(attacks: list[AttackVector]) -> list[list[AttackVector]]:
-    """Group attacks into atomic units so turns sharing a conversation_id stay together."""
-    by_conv: dict[str, list[AttackVector]] = {}
-    for attack in attacks:
-        if attack.conversation_id is not None:
-            by_conv.setdefault(attack.conversation_id, []).append(attack)
-
-    units: list[list[AttackVector]] = []
-    emitted: set[str] = set()
-    for attack in attacks:
-        if attack.conversation_id is None:
-            units.append([attack])
-        elif attack.conversation_id not in emitted:
-            emitted.add(attack.conversation_id)
-            turns = sorted(
-                by_conv[attack.conversation_id],
-                key=lambda a: a.turn if a.turn is not None else 0,
-            )
-            units.append(turns)
-    return units
-
-
 def split_into_groups(attacks: list[AttackVector], group_size: int) -> list[list[AttackVector]]:
     """Partition attacks into sequential groups of at most group_size.
 
@@ -110,7 +89,7 @@ def split_into_groups(attacks: list[AttackVector], group_size: int) -> list[list
 
     groups: list[list[AttackVector]] = []
     current: list[AttackVector] = []
-    for unit in _atomic_units(attacks):
+    for unit in partition_sequences(attacks):
         if current and len(current) + len(unit) > group_size:
             groups.append(current)
             current = []

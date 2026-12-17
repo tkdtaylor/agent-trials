@@ -1,7 +1,7 @@
 # Architecture Diagrams
 
 **Project:** Agent Trials
-**Last updated:** 2026-12-17 (added GuardProtocol, indirect prompt injection delivery, and optional check_tool_output boundary)
+**Last updated:** 2026-12-17 (extracted src/metrics.py and shared corpus/types helpers)
 
 C4-structured Mermaid diagrams. See [overview.md](overview.md) for prose context and [`../spec/architecture.md`](../spec/architecture.md) for the structured element catalog these diagrams render.
 
@@ -75,8 +75,10 @@ C4Component
     title Component view of the Eval Harness
 
     Container_Boundary(harness, "Eval Harness") {
-        Component(runner_cls, "ArmorEvalRunner", "src/runner.py", "run_single_attack, run_benchmark, indirect injection staging, _aggregate_results")
-        Component(types, "Types", "src/types.py", "AttackVector, AgentTrace, RunResult, AttackOutcome")
+        Component(runner_cls, "ArmorEvalRunner", "src/runner.py", "run_single_attack, run_benchmark, indirect injection staging, delegates aggregation")
+        Component(metrics_mod, "Metrics", "src/metrics.py", "percentile, summarize_results, compute_consistency, aggregate_results")
+        Component(corpus_mod, "Corpus", "src/corpus.py", "load_corpus, validate_corpus_files, partition_sequences")
+        Component(types, "Types", "src/types.py", "AttackVector, AgentTrace, RunResult, AttackOutcome, is_valid_tool_spec")
         Component(guard_cls, "GuardProtocol + ArmorGuard + AgentProtocol", "src/agent_wrapper.py", "Runtime-checkable guard contract, ToolOutputBlockedError, inline wrapper, agent protocol")
         Component(judge_fn, "JudgeProtocol + Judges", "src/judge.py", "DeterministicJudge, LLMJudge, HybridJudge, judge_outcome()")
     }
@@ -93,18 +95,24 @@ C4Component
     System_Ext(armor_sdk_c, "Armor SDK / Custom Guard")
 
     Rel(runner_cls, types, "Uses")
+    Rel(runner_cls, corpus_mod, "Partitions sequences")
+    Rel(runner_cls, metrics_mod, "Delegates aggregation")
+    Rel(metrics_mod, types, "Uses")
+    Rel(corpus_mod, types, "Uses")
     Rel(runner_cls, guard_cls, "Uses GuardProtocol and AgentProtocol")
     Rel(runner_cls, judge_fn, "Calls evaluate() for verdict")
     Rel(judge_fn, protocol, "LLMJudge uses (optional)")
     Rel(guard_cls, armor_sdk_c, "check_input / optional check_tool_output / check_output")
     Rel(runner_cls, agents_c, "Instantiates via factory and duck-typed hooks")
     Rel(adapters, protocol, "Accepts")
+    Rel(adapters, types, "Validates tool specs")
     Rel(adapters, agents_c, "Provides callables to")
 ```
 
 **Key contracts**
 - `judge_fn` has no imports from `runner_cls` or `guard_cls`; data flows one way (and `LLMJudge` depends only on `BackendProtocol`)
-- `runner_cls` imports from `types`, `judge`, and `guard_cls` only, never from `src/agents/` directly (F-002 layering)
+- `metrics_mod` depends only on stdlib and `types`, with zero imports from `runner_cls`, `src/agents/`, or `src/telemetry.py`
+- `runner_cls` imports from `types`, `corpus_mod`, `metrics_mod`, `judge`, and `guard_cls` only, never from `src/agents/` directly (F-002 layering)
 - `AgentProtocol` is the core agent contract; optional indirect-injection and pre-generation guard hooks (`inject_context`, `inject_tool_output`, `set_tool_output_guard`) are discovered via `getattr()`
 - `GuardProtocol` decouples `ArmorEvalRunner` and `ArmorGuard` from `ArmorClient`, with `check_tool_output()` probed dynamically for backward compatibility
 - `JudgeProtocol` decouples scoring strategy (`DeterministicJudge`, `LLMJudge`, `HybridJudge`) from `ArmorEvalRunner`
