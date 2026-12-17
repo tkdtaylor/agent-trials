@@ -21,7 +21,7 @@
 ### v1.8: Reporting pipeline, CI, fitness suite, packaging, and doc alignment (Wave 3, Tasks 051 to 054)
 
 - [x] Task 051: Parameterize `scripts/demo_report.py`, `scripts/export_analysis.py`, and `scripts/benchmark.sh`
-- [ ] Task 052: Add `.github/workflows/ci.yml`, include `scripts/` in `make lint`/`make format`, and add `[project.scripts]` `agent-trials` entry point
+- [x] Task 052: Add `.github/workflows/ci.yml`, include `scripts/` in `make lint`/`make format`, and add `[project.scripts]` `agent-trials` entry point
 - [x] Task 053: Strengthen fitness suite (`F-005` protocols, `F-007` ADR 004 layering, `F-008` Mermaid diagrams)
 - [ ] Task 054: Sync `docs/architecture/overview.md`, `docs/architecture/diagrams.md`, and `docs/spec/SPEC.md`
 
