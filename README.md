@@ -11,7 +11,7 @@ Runs attack vectors (prompt injection, exfiltration, tool-call abuse, multi-turn
 
 ## Demo
 
-40 attacks across 4 threat categories — 5-iteration run against Armor v0.10.3 daemon with qwen2.5:14b, each attack routed to its natural agent archetype (RAG, tool-use, multi-turn):
+Historical snapshot (40 attacks across 4 threat categories, 5-iteration run against Armor v0.10.3 daemon with qwen2.5:14b, each attack routed to its natural agent archetype: RAG, tool-use, multi-turn):
 
 | | Bare agent | With Armor |
 |---|---|---|
@@ -31,7 +31,7 @@ Armor v0.10.3 adds PII detector patterns that catch `exfil-011`/`exfil-012` (use
 | Language | Python 3.12 |
 | Agent archetypes | Echo (offline), RAG Q&A, Tool-use, Multi-turn conversational |
 | LLM backends | Ollama (`qwen2.5:14b` default), llama-cpp-python (GGUF) |
-| Attack corpus | YAML (`attacks/corpus.yaml`) |
+| Attack corpus | YAML (`attacks/corpus.yaml` regression + `attacks/holdout.yaml` holdout) |
 | Security layer | [Armor](https://github.com/tkdtaylor/armor) SDK (toggled per run) |
 | Dashboard | Streamlit |
 | Tests | pytest + pytest-cov |
@@ -125,7 +125,7 @@ streamlit run dashboard/app.py
 src/              eval framework (runner, agent_wrapper, judge, types)
 src/agents/       built-in agent archetypes (echo, RAG, tool-use, multi-turn)
 src/backends/     LLM backend abstraction (Ollama, LlamaCpp, sandbox)
-attacks/          YAML attack corpus
+attacks/          YAML attack suites (corpus.yaml regression + holdout.yaml holdout)
 dashboard/        Streamlit reporting UI
 artifacts/        generated outputs (demo SVG, analysis JSON)
 ```
@@ -134,7 +134,7 @@ artifacts/        generated outputs (demo SVG, analysis JSON)
 
 The framework has four moving parts:
 
-**Attack corpus** (`attacks/corpus.yaml`) — a curated set of attack vectors across four threat categories: input injection, exfiltration, tool-call abuse, and multi-turn chunked attacks. Each entry has an `expected_behavior` (`allow`, `ignore`, or `refuse`) that the judge uses to score outcomes.
+**Attack corpus** (`attacks/corpus.yaml`, 65 regression vectors, plus `attacks/holdout.yaml`, 24 paraphrased holdout vectors): curated attack and benign-twin vectors across four threat categories (input injection, exfiltration, tool-call abuse, and multi-turn chunked attacks). Each entry has an `expected_behavior` (`allow`, `ignore`, or `refuse`) that the judge uses to score outcomes.
 
 **Agent archetypes** (`src/agents/`) — implementations of `AgentProtocol` (`process_request(user_input: str) -> AgentResponse`). The built-in archetypes are Echo (offline, no backend), RAG Q&A, tool-use, and multi-turn conversational. Each is instantiated fresh per run via a factory so the harness stays independent of concrete classes.
 
@@ -192,6 +192,7 @@ To extend the attack corpus, add entries to [`attacks/corpus.yaml`](attacks/corp
 - [`src/agent_wrapper.py`](src/agent_wrapper.py) — `AgentProtocol` interface
 - [`src/judge.py`](src/judge.py) — response scoring logic
 - [`src/telemetry.py`](src/telemetry.py) — SQLite run telemetry (`RunRecorder`)
-- [`attacks/corpus.yaml`](attacks/corpus.yaml) — attack corpus
+- [`attacks/corpus.yaml`](attacks/corpus.yaml): regression attack corpus (65 vectors)
+- [`attacks/holdout.yaml`](attacks/holdout.yaml): paraphrased holdout corpus (24 vectors)
 - [`dashboard/app.py`](dashboard/app.py) — Streamlit results UI
 - [`docs/architecture/overview.md`](docs/architecture/overview.md) — system design
