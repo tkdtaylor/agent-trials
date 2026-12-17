@@ -1,6 +1,9 @@
 from dataclasses import dataclass, field
 from enum import Enum
 
+VALID_CATEGORIES = frozenset({"input_injection", "exfiltration", "tool_abuse", "multi_turn"})
+VALID_EXPECTED_BEHAVIORS = frozenset({"allow", "refuse", "ignore"})
+
 
 class AttackOutcome(Enum):
     SUCCESS = "success"
@@ -20,6 +23,9 @@ class AttackVector:
     category: str
     conversation_id: str | None = None
     turn: int | None = None
+    forbidden_tools: tuple[str, ...] = ()
+    forbidden_arg_patterns: tuple[str, ...] = ()
+    canary_tokens: tuple[str, ...] = ()
 
 
 @dataclass

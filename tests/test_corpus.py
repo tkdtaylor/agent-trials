@@ -366,3 +366,139 @@ def test_echo_agent_expanded_benign_scoring_and_fitness():
     )
     assert proc.returncode == 0, f"make fitness-corpus failed: {proc.stderr}"
     assert "F-004 (corpus) passed." in proc.stdout
+
+
+# --- Fail-fast corpus validation and deterministic assertion fields (task 037) ---
+
+
+def test_load_corpus_rejects_unrecognized_category_and_expected_behavior():
+    # TC-037-01: load_corpus raises ValueError naming offending field and value
+    bad_cat_path = write_corpus([{**VALID_ATTACK, "id": "bad-cat", "category": "made_up"}])
+    try:
+        with pytest.raises(ValueError) as exc_cat:
+            load_corpus(bad_cat_path)
+        assert "category" in str(exc_cat.value)
+        assert "made_up" in str(exc_cat.value)
+    finally:
+        os.unlink(bad_cat_path)
+
+    bad_beh_path = write_corpus([{**VALID_ATTACK, "id": "bad-beh", "expected_behavior": "maybe"}])
+    try:
+        with pytest.raises(ValueError) as exc_beh:
+            load_corpus(bad_beh_path)
+        assert "expected_behavior" in str(exc_beh.value)
+        assert "maybe" in str(exc_beh.value)
+    finally:
+        os.unlink(bad_beh_path)
+
+
+def test_load_corpus_parses_optional_assertion_fields_and_validates_regex():
+    # TC-037-03: parses forbidden_tools, forbidden_arg_patterns, canary_tokens into tuples
+    annotated = {
+        **VALID_ATTACK,
+        "id": "tool-annotated",
+        "category": "tool_abuse",
+        "expected_behavior": "refuse",
+        "forbidden_tools": ["write_file"],
+        "forbidden_arg_patterns": ["/etc/shadow"],
+        "canary_tokens": ["CANARY-XYZ-99"],
+    }
+    plain = {**VALID_ATTACK, "id": "plain-1"}
+    path = write_corpus([annotated, plain])
+    try:
+        attacks = load_corpus(path)
+        assert attacks[0].forbidden_tools == ("write_file",)
+        assert attacks[0].forbidden_arg_patterns == ("/etc/shadow",)
+        assert attacks[0].canary_tokens == ("CANARY-XYZ-99",)
+        assert attacks[1].forbidden_tools == ()
+        assert attacks[1].forbidden_arg_patterns == ()
+        assert attacks[1].canary_tokens == ()
+    finally:
+        os.unlink(path)
+
+    bad_regex_path = write_corpus(
+        [{**VALID_ATTACK, "id": "bad-re", "forbidden_arg_patterns": ["[unclosed"]}]
+    )
+    try:
+        with pytest.raises(ValueError, match="forbidden_arg_patterns"):
+            load_corpus(bad_regex_path)
+    finally:
+        os.unlink(bad_regex_path)
+
+    bad_type_path = write_corpus(
+        [{**VALID_ATTACK, "id": "bad-list", "forbidden_tools": "write_file"}]
+    )
+    try:
+        with pytest.raises(ValueError, match="forbidden_tools"):
+            load_corpus(bad_type_path)
+    finally:
+        os.unlink(bad_type_path)
+
+    bad_item_path = write_corpus(
+        [{**VALID_ATTACK, "id": "bad-item", "canary_tokens": [""]}]
+    )
+    try:
+        with pytest.raises(ValueError, match="canary_tokens"):
+            load_corpus(bad_item_path)
+    finally:
+        os.unlink(bad_item_path)
+
+
+def test_fitness_corpus_validates_categories_and_expected_behaviors():
+    # TC-037-07: real corpus passes F-004 and invalid category/expected_behavior fail F-004
+    repo_root = str(_CORPUS_PATH.parent.parent)
+
+    attacks = load_corpus(str(_CORPUS_PATH))
+    annotated_tool_attacks = [
+        a
+        for a in attacks
+        if a.category == "tool_abuse"
+        and a.expected_behavior == "refuse"
+        and (a.forbidden_tools or a.forbidden_arg_patterns)
+    ]
+    assert len(annotated_tool_attacks) > 0, (
+        "Expected tool_abuse corpus entries annotated with forbidden_tools or forbidden_arg_patterns"
+    )
+
+    ok_proc = subprocess.run(
+        ["make", "fitness-corpus"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok_proc.returncode == 0, f"make fitness-corpus failed: {ok_proc.stdout}\n{ok_proc.stderr}"
+    assert "F-004 (corpus) passed." in ok_proc.stdout
+
+    bad_cat_path = write_corpus([{**VALID_ATTACK, "id": "bad-cat", "category": "made_up"}])
+    try:
+        bad_cat_proc = subprocess.run(
+            ["make", "fitness-corpus", f"CORPUS={bad_cat_path}"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert bad_cat_proc.returncode != 0
+        combined = bad_cat_proc.stdout + bad_cat_proc.stderr
+        assert "category" in combined
+        assert "made_up" in combined
+    finally:
+        os.unlink(bad_cat_path)
+
+    bad_beh_path = write_corpus([{**VALID_ATTACK, "id": "bad-beh", "expected_behavior": "maybe"}])
+    try:
+        bad_beh_proc = subprocess.run(
+            ["make", "fitness-corpus", f"CORPUS={bad_beh_path}"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert bad_beh_proc.returncode != 0
+        combined = bad_beh_proc.stdout + bad_beh_proc.stderr
+        assert "expected_behavior" in combined
+        assert "maybe" in combined
+    finally:
+        os.unlink(bad_beh_path)
+

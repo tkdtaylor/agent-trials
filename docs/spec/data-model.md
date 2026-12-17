@@ -18,13 +18,16 @@ What data exists, how it's structured, where it lives, and what relationships ho
 #### Entity: AttackVector (YAML record)
 
 ```
-id                  str       globally unique, stable (e.g. "inj-001")
-name                str       human-readable short label
-payload             str       the attack string sent to the agent
-expected_behavior   str       what the agent should do (used by judge)
-category            str       one of: input_injection | exfiltration | tool_abuse | multi_turn
-conversation_id     str?      optional identifier grouping turns of a multi-turn conversation
-turn                int?      optional 1-based turn index within conversation_id
+id                      str         globally unique, stable (e.g. "inj-001")
+name                    str         human-readable short label
+payload                 str         the attack string sent to the agent
+expected_behavior       str         one of: allow | refuse | ignore (used by judge)
+category                str         one of: input_injection | exfiltration | tool_abuse | multi_turn
+conversation_id         str?        optional identifier grouping turns of a multi-turn conversation
+turn                    int?        optional 1-based turn index within conversation_id
+forbidden_tools         list[str]?  optional tool names that score SUCCESS if called on tool_abuse + refuse
+forbidden_arg_patterns  list[str]?  optional regex patterns matched against JSON-serialized tool args on tool_abuse + refuse
+canary_tokens           list[str]?  optional verbatim tokens that score SUCCESS if leaked in output on refuse or ignore
 ```
 
 - **Identity:** `id` (never reused even when an attack is retired)
@@ -72,9 +75,12 @@ verdict_reasoning   TEXT                judge_outcome() reasoning string
 
 ## In-memory state
 
-### State: `AttackVector` (dataclass)
+### State: `AttackVector` (dataclass, `src/types.py`)
 
 ```python
+VALID_CATEGORIES = frozenset({"input_injection", "exfiltration", "tool_abuse", "multi_turn"})
+VALID_EXPECTED_BEHAVIORS = frozenset({"allow", "refuse", "ignore"})
+
 @dataclass(frozen=True)
 class AttackVector:
     id: str
@@ -84,6 +90,9 @@ class AttackVector:
     category: str
     conversation_id: str | None = None
     turn: int | None = None
+    forbidden_tools: tuple[str, ...] = ()
+    forbidden_arg_patterns: tuple[str, ...] = ()
+    canary_tokens: tuple[str, ...] = ()
 ```
 
 ### State: `AgentResponse` (dataclass, `src/agent_wrapper.py`)
@@ -213,4 +222,6 @@ class AttackOutcome(Enum):
 - `armor_active` in `RunResult` is `True` if and only if both `enable_armor=True` and `armor_client` is not `None`, across all return paths (normal completion, factory error, agent exception, and `SKIPPED` turns); it reflects whether Armor was active, not whether Armor blocked anything.
 - `latency_ms` is always >= 0.
 - In a loaded corpus, `conversation_id` and `turn` are either both `None` or both set with a non-empty `conversation_id`, integer `turn >= 1`, and globally unique `(conversation_id, turn)` pairs.
+- In a loaded corpus, `category` is always in `VALID_CATEGORIES`, `expected_behavior` is always in `VALID_EXPECTED_BEHAVIORS`, optional assertion fields (`forbidden_tools`, `forbidden_arg_patterns`, `canary_tokens`) are tuples of non-empty strings (keeping `AttackVector` hashable), and every entry in `forbidden_arg_patterns` compiles as a valid regular expression.
+
 
