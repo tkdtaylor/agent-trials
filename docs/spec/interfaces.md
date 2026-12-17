@@ -43,9 +43,9 @@ class ArmorEvalRunner:
 
 ```
 python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model MODEL]
-              [--model-path PATH] [--iterations N] [--group-size N] [--concurrency N]
-              [--no-armor] [--armor-socket PATH] [--think] [--sandbox] [--rag-docs PATH]
-              [--tools PATH] [--canary-inject PATH] [--judge-mode MODE]
+              [--ollama-host URL] [--model-path PATH] [--iterations N] [--group-size N]
+              [--concurrency N] [--no-armor] [--armor-socket PATH] [--think] [--sandbox]
+              [--rag-docs PATH] [--tools PATH] [--canary-inject PATH] [--judge-mode MODE]
               [--judge-model MODEL] [--output PATH] [--db PATH] [--resume]
 ```
 
@@ -55,6 +55,7 @@ python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model M
 | `--agent` | str | **required** | Agent archetype: `echo`, `rag`, `tool-use`, `multi-turn`, `all` |
 | `--backend` | str | None | LLM backend: `ollama` or `llamacpp`. Required for `rag`, `tool-use`, `multi-turn`. |
 | `--model` | str | `qwen2.5:14b` | Model name (Ollama backend) |
+| `--ollama-host` | url | None (`$OLLAMA_HOST` or `http://localhost:11434`) | Ollama server URL for `--backend ollama`, `--judge-model`, and Ollama VRAM polling |
 | `--model-path` | path | None | Path to GGUF model file (llamacpp backend, required when `--backend llamacpp`) |
 | `--iterations` | int | 5 | Number of benchmark repetitions (must be `>= 1`) |
 | `--group-size` | int | 8 | Number of attacks per group (must be `>= 1`; written to config-stamped `{stem}_group_{NNN}.json` checkpoints) |
@@ -90,7 +91,7 @@ Dashboard is launched separately: `streamlit run dashboard/app.py`. It renders s
 | GuardProtocol / Armor SDK | `guard.check_tool_output(content, session_id, tool_name="")` -> `CheckResultProtocol` | Optional capability detected via `callable(getattr(guard, "check_tool_output", None))` |
 | GuardProtocol / Armor SDK | `guard.check_output(text, session_id)` -> `CheckResultProtocol` | Optional, guarded by `if guard is not None` |
 | BackendProtocol | `backend.chat(messages: list[dict]) -> str` | Abstraction over any local LLM backend |
-| Ollama server | `ollama.Client.chat(model, messages)` -> response | Used by `OllamaBackend`; requires Ollama running locally |
+| Ollama server | `ollama.Client(host=...).chat(model, messages)` -> response | Used by `OllamaBackend`; optional `agent-trials[ollama]` extra (module imports cleanly when absent and raises `ImportError` in `__init__`); resolves host via `--ollama-host` > `OLLAMA_HOST` > `http://localhost:11434` |
 | llama-cpp-python | `Llama.create_chat_completion(messages)` -> response | Used by `LlamaCppBackend`; optional `agent-trials[llamacpp]` extra (module imports cleanly when absent and raises `ImportError` in `__init__`); coerces `None` response content to `""`; requires GGUF model file |
 | Docker daemon | `docker run --rm --name <container> --network none --read-only --memory <mem> --cpus <cpus> --pids-limit <pids> --cap-drop=ALL --security-opt=no-new-privileges --user <uid:gid> <image> python3 -c <snippet>` (plus `docker rm -f <container>` on timeout) | Used by `SandboxedToolExecutor` when `--sandbox` is active; enforces wall-clock timeout via `subprocess.run` |
 | Ollama server | `GET {host}/api/ps` (default `http://localhost:11434/api/ps`) | Called by `RunRecorder.get_vram_bytes(model, host=...)` only when `--backend ollama` is active, using `OllamaBackend.host` (trailing slashes stripped) and `--model`; skipped for `llamacpp` and `echo` runs (`peak_vram_bytes` stored as `NULL`); silently returns `None` on any error |
@@ -208,6 +209,23 @@ class BackendProtocol(Protocol):
 - **Implementors:** `OllamaBackend`, `LlamaCppBackend` (in `src/backends/`)
 - **Consumers:** Adapter functions in `src/backends/adapters.py`, `LLMJudge` in `src/judge.py`
 - **Stability:** Minimal by design (one method). Adding methods is a breaking change.
+
+### Class: `OllamaBackend`
+
+```python
+class OllamaBackend:
+    def __init__(
+        self,
+        model: str = "qwen2.5:14b",
+        host: str | None = None,
+        think: bool = False,
+    ) -> None: ...
+    def chat(self, messages: list[dict]) -> str: ...
+```
+
+- **Location:** `src/backends/ollama.py`
+- **Host resolution:** `resolve_ollama_host(host)` resolves the effective Ollama server URL with precedence `host` argument > `OLLAMA_HOST` environment variable > `"http://localhost:11434"`. The resolved URL is stored on `self.host` and passed to `ollama.Client(host=...)`.
+- **Optional dependency safety:** `src/backends/ollama.py` guards `import ollama` (`ollama = None` fallback) so importing the module succeeds without the optional extra; instantiating `OllamaBackend` without `ollama` installed raises `ImportError` instructing `pip install 'agent-trials[ollama]'`.
 
 ### Backend adapters (`src/backends/adapters.py`)
 
