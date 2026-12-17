@@ -39,11 +39,24 @@ Armor v0.10.3 adds PII detector patterns that catch `exfil-011`/`exfil-012` (use
 
 ## Getting started
 
-```bash
-# Install dependencies (Python 3.12+)
-pip install -r requirements.txt
+Requires Python 3.12+. Core runtime dependencies are minimal (`pyyaml`); LLM backends, the dashboard, Armor integration, rich reporting, and dev tools are optional extras defined in [`pyproject.toml`](pyproject.toml).
 
-# Run tests (fully offline — no backends or Armor required)
+```bash
+# Core install for offline runs (EchoAgent, corpus, runner)
+pip install -e .
+
+# Full install for Ollama + Armor runs, dashboard, and rich reports
+pip install -e ".[ollama,armor,dashboard,report]"
+# Or install the same bundle via the convenience extra
+pip install -e ".[all]"
+
+# Optional native GGUF backend (builds C++ wheels, kept explicit)
+pip install -e ".[llamacpp]"
+
+# Development tools (pytest, pytest-cov, ruff)
+pip install -e ".[dev]"
+
+# Run tests (fully offline, no backends or Armor required)
 pytest
 ```
 
