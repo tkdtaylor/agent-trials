@@ -7,10 +7,10 @@ benchmark:
 	@bash scripts/benchmark.sh
 
 lint:
-	ruff check src/ tests/ dashboard/
+	ruff check src/ tests/ dashboard/ scripts/
 
 format:
-	ruff format src/ tests/ dashboard/
+	ruff format src/ tests/ dashboard/ scripts/
 
 test:
 	python -m pytest

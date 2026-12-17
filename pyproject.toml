@@ -27,6 +27,9 @@ all = [
     "agent-trials[ollama,dashboard,armor,report]",
 ]
 
+[project.scripts]
+agent-trials = "src.cli:main"
+
 [tool.setuptools.packages.find]
 include = ["src*", "dashboard*"]
 

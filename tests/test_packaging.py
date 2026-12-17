@@ -1,15 +1,21 @@
-"""Tests for optional dependency packaging in pyproject.toml, requirements.txt, and README.md (task 035)."""
+"""Tests for packaging, CI workflow, Makefile lint scope, and CLI entry point (tasks 035, 052)."""
 
+import importlib
 import re
+import subprocess
 import tomllib
 from pathlib import Path
 
+import yaml
 from packaging.requirements import Requirement
 
 _ROOT = Path(__file__).resolve().parent.parent
 _PYPROJECT = _ROOT / "pyproject.toml"
 _REQUIREMENTS = _ROOT / "requirements.txt"
 _README = _ROOT / "README.md"
+_CI_WORKFLOW = _ROOT / ".github" / "workflows" / "ci.yml"
+_MAKEFILE = _ROOT / "Makefile"
+_INTERFACES_SPEC = _ROOT / "docs" / "spec" / "interfaces.md"
 
 _UNUSED_PACKAGES = {"anthropic", "httpx"}
 
@@ -146,4 +152,139 @@ def test_readme_documents_editable_install_and_optional_extras():
     }
     assert {"ollama", "armor", "dashboard"}.issubset(documented_extras) or "all" in documented_extras, (
         f"README.md must document standard optional extras or 'all'; found: {sorted(documented_extras)}"
+    )
+
+
+def test_ci_workflow_valid_yaml_and_runs_all_gates():
+    # TC-052-01
+    assert _CI_WORKFLOW.is_file(), f"CI workflow file missing: {_CI_WORKFLOW}"
+    data = yaml.safe_load(_CI_WORKFLOW.read_text(encoding="utf-8"))
+    assert isinstance(data, dict), "CI workflow YAML must parse to a mapping"
+
+    # PyYAML follows YAML 1.1 and parses bare `on:` as boolean True.
+    triggers = data.get("on") if "on" in data else data.get(True)
+    assert isinstance(triggers, dict), "CI workflow must define 'on' trigger mapping"
+    assert "push" in triggers, "CI workflow must trigger on push"
+    assert "pull_request" in triggers, "CI workflow must trigger on pull_request"
+
+    push_cfg = triggers["push"]
+    assert isinstance(push_cfg, dict) and "main" in push_cfg.get("branches", []), (
+        "CI workflow push trigger must target the 'main' branch"
+    )
+
+    jobs = data.get("jobs")
+    assert isinstance(jobs, dict) and jobs, "CI workflow must define at least one job"
+
+    matching_job_found = False
+    for job in jobs.values():
+        if not isinstance(job, dict):
+            continue
+        steps = job.get("steps", [])
+        if not isinstance(steps, list):
+            continue
+
+        has_checkout = any(
+            isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/checkout@v4")
+            for step in steps
+        )
+        has_python_312 = any(
+            isinstance(step, dict)
+            and step.get("uses") == "actions/setup-python@v5"
+            and str(step.get("with", {}).get("python-version")) == "3.12"
+            for step in steps
+        )
+        run_commands = [
+            str(step.get("run", "")) for step in steps if isinstance(step, dict) and "run" in step
+        ]
+        has_install = any(
+            "pip install -e" in cmd and ".[dev,report,ollama]" in cmd for cmd in run_commands
+        )
+        has_lint = any("make lint" in cmd for cmd in run_commands)
+        has_pytest = any("pytest -W error::ResourceWarning" in cmd for cmd in run_commands)
+        has_fitness = any("make fitness" in cmd for cmd in run_commands)
+
+        if all([has_checkout, has_python_312, has_install, has_lint, has_pytest, has_fitness]):
+            matching_job_found = True
+            break
+
+    assert matching_job_found, (
+        "CI workflow must contain a job with actions/checkout@v4, actions/setup-python@v5 "
+        "(Python 3.12), editable install of '.[dev,report,ollama]', 'make lint', "
+        "'pytest -W error::ResourceWarning', and 'make fitness'"
+    )
+
+
+def test_makefile_lint_and_format_include_scripts():
+    # TC-052-02
+    makefile_text = _MAKEFILE.read_text(encoding="utf-8")
+
+    lint_match = re.search(r"^lint:\s*\n\t([^\n]+)", makefile_text, re.MULTILINE)
+    assert lint_match is not None, "Makefile must define a 'lint' target"
+    lint_cmd = lint_match.group(1)
+    assert "ruff check" in lint_cmd, f"Makefile lint target must run ruff check: {lint_cmd}"
+    for target_dir in ("src/", "tests/", "dashboard/", "scripts/"):
+        assert target_dir in lint_cmd, (
+            f"Makefile lint target must include '{target_dir}': {lint_cmd}"
+        )
+
+    format_match = re.search(r"^format:\s*\n\t([^\n]+)", makefile_text, re.MULTILINE)
+    assert format_match is not None, "Makefile must define a 'format' target"
+    format_cmd = format_match.group(1)
+    assert "ruff format" in format_cmd, f"Makefile format target must run ruff format: {format_cmd}"
+    for target_dir in ("src/", "tests/", "dashboard/", "scripts/"):
+        assert target_dir in format_cmd, (
+            f"Makefile format target must include '{target_dir}': {format_cmd}"
+        )
+
+    proc = subprocess.run(
+        ["make", "lint"],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, (
+        f"'make lint' failed with exit code {proc.returncode}:\n"
+        f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+    )
+    assert "scripts/" in proc.stdout, (
+        f"'make lint' output did not include 'scripts/':\n{proc.stdout}"
+    )
+
+
+def test_pyproject_declares_agent_trials_console_script():
+    # TC-052-03
+    data = tomllib.loads(_PYPROJECT.read_text(encoding="utf-8"))
+    scripts = data.get("project", {}).get("scripts")
+    assert isinstance(scripts, dict), "pyproject.toml must declare [project.scripts]"
+    assert scripts.get("agent-trials") == "src.cli:main", (
+        f"Expected [project.scripts] agent-trials = 'src.cli:main', got {scripts!r}"
+    )
+
+    module_name, attr_name = scripts["agent-trials"].split(":", 1)
+    module = importlib.import_module(module_name)
+    entry_fn = getattr(module, attr_name)
+    assert callable(entry_fn), f"{scripts['agent-trials']} must resolve to a callable"
+    assert module._build_parser().prog == "agent-trials"
+
+
+def test_interfaces_spec_documents_agent_trials_entrypoint():
+    # TC-052-04
+    spec_text = _INTERFACES_SPEC.read_text(encoding="utf-8")
+
+    cli_match = re.search(r"^### CLI\n(.*?)(?=^### |\Z)", spec_text, re.MULTILINE | re.DOTALL)
+    assert cli_match is not None, "docs/spec/interfaces.md must contain a '### CLI' section"
+    cli_section = cli_match.group(1)
+
+    assert "python -m src" in cli_section, (
+        "docs/spec/interfaces.md CLI section must document 'python -m src'"
+    )
+    assert "agent-trials" in cli_section, (
+        "docs/spec/interfaces.md CLI section must document 'agent-trials' console script"
+    )
+    assert "src.cli:main" in spec_text, (
+        "docs/spec/interfaces.md must reference the 'src.cli:main' console script target"
+    )
+    assert ".github/workflows/ci.yml" in spec_text, (
+        "docs/spec/interfaces.md must document the GitHub Actions CI workflow"
     )

@@ -41,12 +41,16 @@ class ArmorEvalRunner:
 
 ### CLI
 
+Installed environments expose the `agent-trials` console script (`[project.scripts]` targeting `src.cli:main` in `pyproject.toml`). Both `agent-trials` and `python -m src` accept the same arguments:
+
 ```
-python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model MODEL]
+agent-trials  [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model MODEL]
               [--ollama-host URL] [--model-path PATH] [--iterations N] [--group-size N]
               [--concurrency N] [--no-armor] [--armor-socket PATH] [--think] [--sandbox]
               [--rag-docs PATH] [--tools PATH] [--canary-inject PATH] [--judge-mode MODE]
               [--judge-model MODEL] [--output PATH] [--db PATH] [--resume]
+
+python -m src [same flags]
 ```
 
 | Flag | Type | Default | Effect |
@@ -73,7 +77,7 @@ python -m src [--corpus PATH] [--agent ARCHETYPE] [--backend BACKEND] [--model M
 | `--db` | path | `runs.db` | Path to the SQLite telemetry database written by `RunRecorder` |
 | `--resume` | flag | off | Reuse existing group checkpoint files for `--output` whose `config_digest` matches the current run, replay resumed group rows into SQLite `run_attacks`, and run only remaining groups |
 
-**Output contract:** `python -m src` delegates through the thin `src/__main__.py` launcher to `src/cli.py:main()`. Stdout prints the benchmark summary JSON only (without the raw `results` array) for terminal readability. The `--output` JSON file writes `{**final_summary, "results": all_results}` via `src/serialization.py:atomic_write_json()` (creating any missing parent directories, serializing via `json_default()`, writing atomically to a sibling `.tmp` file + `replace()`, and cleaning up `.tmp` on failure) for downstream consumers (`dashboard/app.py`, `dashboard/helpers.py`, `scripts/export_analysis.py`, `scripts/demo_report.py`). Group checkpoints written by `write_checkpoint()` also delegate to `src/serialization.py:atomic_write_json()`.
+**Output contract:** Both `agent-trials` (via `[project.scripts]` targeting `src.cli:main`) and `python -m src` (via the thin `src/__main__.py` launcher) invoke `src/cli.py:main()`. Stdout prints the benchmark summary JSON only (without the raw `results` array) for terminal readability. The `--output` JSON file writes `{**final_summary, "results": all_results}` via `src/serialization.py:atomic_write_json()` (creating any missing parent directories, serializing via `json_default()`, writing atomically to a sibling `.tmp` file + `replace()`, and cleaning up `.tmp` on failure) for downstream consumers (`dashboard/app.py`, `dashboard/helpers.py`, `scripts/export_analysis.py`, `scripts/demo_report.py`). Group checkpoints written by `write_checkpoint()` also delegate to `src/serialization.py:atomic_write_json()`.
 
 **Note on `--agent all`:** This is a *multi-agent routing mode*, not a single-archetype choice. Indirect vectors with `delivery: rag_context` route to `rag` and `delivery: tool_output` route to `tool_use`; `delivery: user_input` vectors dispatch via the runner's `_CATEGORY_TO_AGENT` map (`input_injection` and `exfiltration` -> RAG; `tool_abuse` -> tool-use; `multi_turn` -> multi-turn).
 
@@ -86,6 +90,10 @@ Dashboard is launched separately: `streamlit run dashboard/app.py`. It renders s
 - `python3 scripts/demo_report.py [--input PATH] [--corpus PATH] [--output PATH] [--model MODEL]`: renders a Rich terminal report card and exports SVG (defaults: `results.json`, `attacks/corpus.yaml`, `artifacts/demo.svg`, `qwen2.5:14b`). Zero-arg invocation preserves default paths and falls back to offline `EchoAgent` execution when the input file is absent. Derives the `Agent` column from `RunResult.agent_type` (`rag` -> `RAG`, `tool_use` -> `tool-use`, `multi_turn` -> `multi-turn`, `echo` -> `echo`), falling back to delivery-aware routing (`tool_output` -> `tool-use`, `rag_context` -> `RAG`) and then category mapping. Displays `tool_output_check_median_ms` in the summary panel when non-None and renders `--model` in the header and footer.
 - `python3 scripts/export_analysis.py [--input PATH] [--corpus PATH] [--output PATH]`: exports per-attack gap analysis JSON (defaults: `results.json`, all `attacks/*.yaml` files when `--corpus` is omitted, `artifacts/analysis.json`). Populates `name`, `category`, `suite`, `payload`, and `expected_behavior` from loaded corpora with fallback to `RunResult.attack_name` and `RunResult.category` for unknown IDs. Summary includes `bare_detection_rate`, `armored_detection_rate`, `bare_false_positive_rate`, `armored_false_positive_rate`, `guard_overhead_median_ms`, `guard_overhead_p95_ms`, and `tool_output_check_median_ms`; each row's `armored` object includes `armor_advisories`.
 - `scripts/benchmark.sh`: seeds canaries, optionally restarts the Armor daemon, runs `python3 -m src`, and forwards `--input "$OUTPUT"`, `--corpus "$CORPUS"`, `--model "$MODEL"`, and output paths (`DEMO_SVG`, `ANALYSIS_JSON`) to both reporting scripts. Supports `CORPUS`, `OLLAMA_HOST`, `CONCURRENCY`, `RESUME`, `DEMO_SVG`, and `ANALYSIS_JSON` environment variables alongside `MODEL`, `ITERATIONS`, `OUTPUT`, `ARMOR_SOCKET`, `ARMOR_DB`, `CANARY_DIR`, and `SKIP_DAEMON_RESTART`.
+
+### CI workflow
+
+- `.github/workflows/ci.yml`: runs on `push` to `main` and on `pull_request` using `actions/checkout@v4` and `actions/setup-python@v5` with Python `3.12`. Installs `pip install -e ".[dev,report,ollama]"` (pure-Python extras only, no native `llama-cpp-python` build or external daemon required) and runs `make lint` (covering `src/`, `tests/`, `dashboard/`, and `scripts/`), `python -m pytest -W error::ResourceWarning`, and `make fitness`.
 
 ---
 
@@ -300,9 +308,9 @@ def load_canary_system_prompt(canary_path: str | os.PathLike[str] | None = None)
 def main(argv: list[str] | None = None) -> int: ...
 ```
 
-- **Launcher:** `src/__main__.py` is a thin entry point (under 15 lines) invoking `sys.exit(main())`.
+- **Launchers:** Console script `agent-trials = "src.cli:main"` in `pyproject.toml` `[project.scripts]`, plus `src/__main__.py` (under 15 lines) invoking `sys.exit(main())` for `python -m src`.
 - **Internal builders and helpers:** `_build_parser()`, `_build_backend()`, `_build_judge()`, `_build_rag_factory()`, `_build_tool_use_factory()`, `_build_multi_turn_factory()`, `_build_agent_factory()`, `_build_armor_client()`, and `_record_group_results()`.
-- **Consumers:** `src/__main__.py` (`python -m src`), integration and unit tests.
+- **Consumers:** `agent-trials` console script (`src.cli:main`), `src/__main__.py` (`python -m src`), integration and unit tests.
 
 ### Dataclass: `AgentResponse`
 
