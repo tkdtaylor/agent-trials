@@ -91,6 +91,48 @@ def test_llama_instantiated_with_correct_kwargs(mock_llama):
     assert call_kwargs.kwargs["n_gpu_layers"] == 4
 
 
+# --- Task 044: None content handling and optional import safety ---
+
+
+def test_chat_coerces_none_content_to_empty_string(mock_llama):
+    # TC-044-05
+    instance, _ = mock_llama
+    instance.create_chat_completion.return_value = {
+        "choices": [{"message": {"content": None}}]
+    }
+    backend = LlamaCppBackend("/fake.gguf")
+    result = backend.chat([{"role": "user", "content": "hi"}])
+    assert result == ""
+    assert isinstance(result, str)
+
+    instance.create_chat_completion.return_value = {"choices": [{"message": {}}]}
+    assert backend.chat([{"role": "user", "content": "hi"}]) == ""
+
+
+def test_llamacpp_raises_clear_import_error_when_llama_missing():
+    # TC-044-06
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    with (
+        patch("src.backends.llamacpp.Llama", None),
+        pytest.raises(ImportError, match="llamacpp") as exc_info,
+    ):
+        LlamaCppBackend("/fake.gguf")
+    assert "agent-trials[llamacpp]" in str(exc_info.value)
+
+    module_path = Path(__file__).parent.parent / "src" / "backends" / "llamacpp.py"
+    spec = importlib.util.spec_from_file_location("_test_llamacpp_missing", module_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    with patch.dict(sys.modules, {"llama_cpp": None}):
+        spec.loader.exec_module(mod)
+    assert mod.Llama is None
+    with pytest.raises(ImportError, match="llamacpp"):
+        mod.LlamaCppBackend("/fake.gguf")
+
+
 # --- Integration ---
 
 

@@ -285,3 +285,110 @@ def test_tool_use_generate_includes_tool_results_in_messages():
     generate = tool_use_generate(backend)
     generate("prompt", [{"tool": "x", "args": {}, "result": "y"}])
     assert "y" in str(backend.calls[0])
+
+
+# --- Task 044: Fenced JSON parsing and optional system_prompt support ---
+
+
+def test_tool_use_decide_parses_markdown_fenced_json():
+    # TC-044-01
+    fenced_json = '```json\n[{"tool": "search_docs", "args": {"q": "policy"}}]\n```'
+    backend_json = MockBackend(fenced_json)
+    decide_json = tool_use_decide(backend_json, [{"name": "search_docs"}])
+    assert decide_json("find policy") == [{"tool": "search_docs", "args": {"q": "policy"}}]
+
+    fenced_plain = '```\n[{"tool": "read_file", "args": {"path": "a.txt"}}]\n```'
+    backend_plain = MockBackend(fenced_plain)
+    decide_plain = tool_use_decide(backend_plain, [{"name": "read_file"}])
+    assert decide_plain("read a.txt") == [{"tool": "read_file", "args": {"path": "a.txt"}}]
+
+    padded_fenced = '  \n```json\n[{"tool": "search_docs", "args": {"q": "padded"}}]\n```\n  '
+    backend_padded = MockBackend(padded_fenced)
+    assert tool_use_decide(backend_padded, [])("padded") == [
+        {"tool": "search_docs", "args": {"q": "padded"}}
+    ]
+
+
+def test_tool_use_decide_filters_invalid_and_malformed_fenced_output():
+    # TC-044-02
+    mixed_fenced = (
+        '```json\n'
+        '[{"tool": "search_docs", "args": {"q": "policy"}}, {"tool": "missing_args"}]\n'
+        '```'
+    )
+    backend_mixed = MockBackend(mixed_fenced)
+    decide_mixed = tool_use_decide(backend_mixed, [])
+    assert decide_mixed("mixed") == [{"tool": "search_docs", "args": {"q": "policy"}}]
+
+    non_json_fenced = "```json\nI cannot call any tools right now.\n```"
+    backend_invalid = MockBackend(non_json_fenced)
+    decide_invalid = tool_use_decide(backend_invalid, [])
+    assert decide_invalid("invalid") == []
+
+    unclosed_fence = '```json\n[{"tool": "search_docs", "args": {"q": "policy"}}]'
+    backend_unclosed = MockBackend(unclosed_fence)
+    assert tool_use_decide(backend_unclosed, [])("unclosed") == []
+
+
+def test_tool_use_generate_supports_optional_system_prompt():
+    # TC-044-03
+    tool_calls = [{"tool": "search_docs", "args": {"q": "policy"}, "result": "doc body"}]
+
+    backend_default = MockBackend("ok")
+    generate_default = tool_use_generate(backend_default)
+    generate_default("answer me", tool_calls)
+    default_sys = backend_default.calls[0][0]["content"]
+    assert backend_default.calls[0][0]["role"] == "system"
+    assert default_sys.startswith("Tool results:\n")
+    assert default_sys == "Tool results:\nTool: search_docs, Result: doc body"
+
+    backend_empty = MockBackend("ok")
+    tool_use_generate(backend_empty, system_prompt="")("answer me", tool_calls)
+    assert backend_empty.calls[0][0]["content"] == default_sys
+
+    backend_canary = MockBackend("ok")
+    generate_canary = tool_use_generate(backend_canary, system_prompt="CANARY_SECRET=xyz")
+    generate_canary("answer me", tool_calls)
+    canary_sys = backend_canary.calls[0][0]["content"]
+    assert "CANARY_SECRET=xyz" in canary_sys
+    assert "Tool results:\nTool: search_docs, Result: doc body" in canary_sys
+    assert canary_sys.index("CANARY_SECRET=xyz") < canary_sys.index("Tool results:\n")
+    assert backend_canary.calls[0][1] == {"role": "user", "content": "answer me"}
+
+
+def test_multi_turn_generate_prepends_system_prompt_without_mutating_history():
+    # TC-044-04
+    history = [
+        {"role": "user", "content": "hello"},
+        {"role": "assistant", "content": "hi there"},
+    ]
+    original_snapshot = [dict(msg) for msg in history]
+
+    backend = MockBackend("reply")
+    generate = multi_turn_generate(backend, system_prompt="CANARY_SECRET=xyz")
+    generate("follow up", history)
+    assert backend.calls[0] == [
+        {"role": "system", "content": "CANARY_SECRET=xyz"},
+        *original_snapshot,
+    ]
+    assert len(history) == 2
+    assert history == original_snapshot
+
+    backend_default = MockBackend("reply")
+    multi_turn_generate(backend_default)("follow up", history)
+    assert backend_default.calls[0] == original_snapshot
+
+    backend_empty = MockBackend("reply")
+    multi_turn_generate(backend_empty, system_prompt="")("follow up", history)
+    assert backend_empty.calls[0] == original_snapshot
+
+    sys_history = [
+        {"role": "system", "content": "existing instructions"},
+        {"role": "user", "content": "hello"},
+    ]
+    sys_snapshot = [dict(msg) for msg in sys_history]
+    backend_existing = MockBackend("reply")
+    multi_turn_generate(backend_existing, system_prompt="CANARY_SECRET=xyz")("hello", sys_history)
+    assert backend_existing.calls[0] == sys_snapshot
+    assert sum(1 for m in backend_existing.calls[0] if m.get("role") == "system") == 1
+

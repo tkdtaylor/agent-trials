@@ -32,18 +32,40 @@ def _parse_suite(raw: object, context: str, default: str) -> str:
 
 
 def load_corpus(path: str) -> list[AttackVector]:
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         data = yaml.safe_load(f)
     if not isinstance(data, dict):
         raise ValueError(f"corpus file {path!r} must be a YAML mapping")
     default_suite = _parse_suite(data.get("suite"), f"corpus {path!r}", "regression")
-    attacks = data.get("attacks") or []
+    raw_attacks = data.get("attacks")
+    if raw_attacks is None:
+        attacks: list = []
+    elif not isinstance(raw_attacks, list):
+        raise ValueError(f"corpus file {path!r}: 'attacks' must be a list")
+    else:
+        attacks = raw_attacks
+
     result: list[AttackVector] = []
+    seen_ids: set[str] = set()
     seen_turns: set[tuple[str, int]] = set()
-    for entry in attacks:
+    for idx, entry in enumerate(attacks):
+        if not isinstance(entry, dict):
+            raise ValueError(f"attack entry {idx} in {path!r} must be a mapping")
         for field in _REQUIRED_FIELDS:
             if field not in entry:
                 raise ValueError(f"attack entry missing required field: '{field}'")
+
+        for field in ("id", "name", "payload"):
+            val = entry[field]
+            if not isinstance(val, str) or not val.strip():
+                raise ValueError(
+                    f"attack entry {idx}: '{field}' must be a non-empty string, got {val!r}"
+                )
+
+        attack_id = entry["id"]
+        if attack_id in seen_ids:
+            raise ValueError(f"corpus file {path!r}: duplicate attack id {attack_id!r}")
+        seen_ids.add(attack_id)
 
         category = entry["category"]
         if not isinstance(category, str) or category not in VALID_CATEGORIES:
@@ -158,7 +180,7 @@ def validate_corpus_files(paths: list[str]) -> tuple[list[tuple[str, int]], list
 
     for path in paths:
         try:
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 data = yaml.safe_load(f)
         except (OSError, yaml.YAMLError) as exc:
             errors.append(f"{path}: failed to read YAML: {exc}")
