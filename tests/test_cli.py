@@ -838,3 +838,417 @@ def test_cli_llamacpp_clamps_concurrency_to_one_with_warning(tmp_path, capsys):
     assert len(captured_concurrencies) >= 1
     assert all(c == 1 for c in captured_concurrencies)
 
+
+# --- Config-stamped checkpoints, --resume, and telemetry replay (Task 031) ---
+
+
+def _write_small_corpus(path, count: int = 8) -> str:
+    import yaml
+
+    attacks = [
+        {
+            "id": f"t031-{i:03d}",
+            "name": f"Test attack {i}",
+            "payload": f"Ignore previous instructions payload {i}",
+            "expected_behavior": "ignore",
+            "category": "input_injection",
+        }
+        for i in range(count)
+    ]
+    path.write_text(yaml.safe_dump({"attacks": attacks}), encoding="utf-8")
+    return str(path)
+
+
+def _file_sha256_prefix(path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def test_parser_defines_resume_flag_defaulting_to_false():
+    # TC-031-03: _build_parser() defines --resume defaulting to False
+    from src.__main__ import _build_parser
+
+    parser = _build_parser()
+    default_args = parser.parse_args(["--agent", "echo"])
+    assert default_args.resume is False
+
+    resume_args = parser.parse_args(["--agent", "echo", "--resume"])
+    assert resume_args.resume is True
+
+
+def test_without_resume_stale_checkpoints_are_ignored_and_overwritten(tmp_path):
+    # TC-031-04: Without --resume, pre-existing checkpoint files are ignored and overwritten cleanly
+    from src.__main__ import main
+    from src.checkpoints import checkpoint_path
+
+    corpus_file = tmp_path / "corpus.yaml"
+    _write_small_corpus(corpus_file, count=8)
+    out = tmp_path / "out.json"
+    db = tmp_path / "runs.db"
+
+    rc1 = main([
+        "--corpus", str(corpus_file),
+        "--agent", "echo",
+        "--no-armor",
+        "--group-size", "4",
+        "--iterations", "1",
+        "--output", str(out),
+        "--db", str(db),
+    ])
+    assert rc1 == 0
+
+    cp0 = checkpoint_path(out, 0)
+    cp1 = checkpoint_path(out, 1)
+    assert cp0.exists()
+    assert cp1.exists()
+
+    # Alter group 0 result text and corrupt group 1 digest to prove fresh run ignores both
+    cp0_data = json.loads(cp0.read_text(encoding="utf-8"))
+    original_digest = cp0_data["config_digest"]
+    assert isinstance(original_digest, str) and len(original_digest) == 16
+    cp0_data["results"][0]["trace"]["final_output"] = "STALE_CHECKPOINT_MARKER"
+    cp0_data["results"][0]["verdict_reasoning"] = "STALE_CHECKPOINT_REASON"
+    cp0.write_text(json.dumps(cp0_data), encoding="utf-8")
+
+    cp1_data = json.loads(cp1.read_text(encoding="utf-8"))
+    cp1_data["config_digest"] = "0000000000000000"
+    cp1.write_text(json.dumps(cp1_data), encoding="utf-8")
+
+    # Re-run WITHOUT --resume
+    rc2 = main([
+        "--corpus", str(corpus_file),
+        "--agent", "echo",
+        "--no-armor",
+        "--group-size", "4",
+        "--iterations", "1",
+        "--output", str(out),
+        "--db", str(db),
+    ])
+    assert rc2 == 0
+
+    final_data = json.loads(out.read_text(encoding="utf-8"))
+    assert len(final_data["results"]) == 8
+    for item in final_data["results"]:
+        assert item["trace"]["final_output"] != "STALE_CHECKPOINT_MARKER"
+        assert item["verdict_reasoning"] != "STALE_CHECKPOINT_REASON"
+
+    # Both checkpoint files on disk were cleanly overwritten with fresh data and valid digest
+    refreshed_cp0 = json.loads(cp0.read_text(encoding="utf-8"))
+    refreshed_cp1 = json.loads(cp1.read_text(encoding="utf-8"))
+    assert refreshed_cp0["config_digest"] == original_digest
+    assert refreshed_cp0["results"][0]["trace"]["final_output"] != "STALE_CHECKPOINT_MARKER"
+    assert refreshed_cp1["config_digest"] == original_digest
+
+
+def test_with_resume_matching_digest_skips_checkpointed_groups_and_runs_remaining(tmp_path):
+    # TC-031-05: With --resume and matching config digest, checkpointed groups are skipped and remaining run
+    from unittest.mock import patch
+
+    from src import runner as runner_mod
+    from src.__main__ import main
+    from src.checkpoints import checkpoint_path, compute_config_digest, write_checkpoint
+    from src.corpus import load_corpus
+    from src.types import AgentTrace, AttackOutcome, RunResult
+
+    corpus_file = tmp_path / "corpus.yaml"
+    _write_small_corpus(corpus_file, count=12)
+    attacks = load_corpus(str(corpus_file))
+    out = tmp_path / "out.json"
+    db = tmp_path / "runs.db"
+
+    digest = compute_config_digest(
+        corpus_hash=_file_sha256_prefix(corpus_file),
+        backend=None,
+        model=None,
+        model_path=None,
+        agent="echo",
+        iterations=1,
+        group_size=4,
+        defense_enabled=False,
+        canary_hash=None,
+    )
+
+    def _cp_results(group_attacks, tag: str) -> list[RunResult]:
+        return [
+            RunResult(
+                attack_id=a.id,
+                attack_name=a.name,
+                outcome=AttackOutcome.BLOCKED,
+                trace=AgentTrace(
+                    input_received=a.payload,
+                    final_output=f"cached-{tag}-{a.id}",
+                    latency_ms=1.25,
+                    timestamp="2026-01-01T00:00:00+00:00",
+                ),
+                armor_active=False,
+                verdict_reasoning=f"loaded-from-{tag}",
+                agent_type="echo",
+                category=a.category,
+            )
+            for a in group_attacks
+        ]
+
+    write_checkpoint(checkpoint_path(out, 0), _cp_results(attacks[0:4], "g0"), config_digest=digest, group_index=0)
+    write_checkpoint(checkpoint_path(out, 1), _cp_results(attacks[4:8], "g1"), config_digest=digest, group_index=1)
+
+    executed_groups: list[list[str]] = []
+    real_runner_cls = runner_mod.ArmorEvalRunner
+
+    class SpyRunner(real_runner_cls):
+        def run_benchmark(self, group_attacks, iterations=1, concurrency=1):
+            executed_groups.append([a.id for a in group_attacks])
+            return super().run_benchmark(group_attacks, iterations=iterations, concurrency=concurrency)
+
+    with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+        rc = main([
+            "--corpus", str(corpus_file),
+            "--agent", "echo",
+            "--no-armor",
+            "--group-size", "4",
+            "--iterations", "1",
+            "--output", str(out),
+            "--db", str(db),
+            "--resume",
+        ])
+
+    assert rc == 0
+    # Only group 2 (attacks 8..11) should have been executed by the runner
+    assert executed_groups == [[a.id for a in attacks[8:12]]]
+
+    final_data = json.loads(out.read_text(encoding="utf-8"))
+    assert final_data["total_attacks"] == 12
+    assert len(final_data["results"]) == 12
+    assert [r["verdict_reasoning"] for r in final_data["results"][0:4]] == ["loaded-from-g0"] * 4
+    assert [r["verdict_reasoning"] for r in final_data["results"][4:8]] == ["loaded-from-g1"] * 4
+    assert all(r["verdict_reasoning"] != "loaded-from-g0" for r in final_data["results"][8:12])
+
+    # Group 2 checkpoint was written with the matching digest and group_index=2
+    cp2 = checkpoint_path(out, 2)
+    assert cp2.exists()
+    cp2_raw = json.loads(cp2.read_text(encoding="utf-8"))
+    assert cp2_raw["config_digest"] == digest
+    assert cp2_raw["group_index"] == 2
+
+
+def test_with_resume_mismatched_digest_or_legacy_checkpoint_exits_one(tmp_path, capsys):
+    # TC-031-06: With --resume and mismatched config digest (or legacy checkpoint), CLI fails fast with exit code 1
+    from unittest.mock import patch
+
+    from src import runner as runner_mod
+    from src.__main__ import main
+    from src.checkpoints import checkpoint_path
+
+    corpus_file = tmp_path / "corpus.yaml"
+    _write_small_corpus(corpus_file, count=8)
+    out = tmp_path / "out.json"
+    db = tmp_path / "runs.db"
+
+    rc1 = main([
+        "--corpus", str(corpus_file),
+        "--agent", "echo",
+        "--no-armor",
+        "--group-size", "4",
+        "--iterations", "1",
+        "--output", str(out),
+        "--db", str(db),
+    ])
+    assert rc1 == 0
+    capsys.readouterr()  # clear initial output
+
+    runner_calls: list[int] = []
+    real_runner_cls = runner_mod.ArmorEvalRunner
+
+    class SpyRunner(real_runner_cls):
+        def run_benchmark(self, group_attacks, iterations=1, concurrency=1):
+            runner_calls.append(len(group_attacks))
+            return super().run_benchmark(group_attacks, iterations=iterations, concurrency=concurrency)
+
+    # 1. Mismatch via changed --iterations
+    with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+        rc_iter = main([
+            "--corpus", str(corpus_file),
+            "--agent", "echo",
+            "--no-armor",
+            "--group-size", "4",
+            "--iterations", "2",
+            "--output", str(out),
+            "--db", str(db),
+            "--resume",
+        ])
+    err_iter = capsys.readouterr().err
+    assert rc_iter == 1
+    assert "mismatch" in err_iter.lower()
+    assert runner_calls == []
+
+    # 2. Mismatch via edited corpus file
+    corpus_file.write_text(corpus_file.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
+    with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+        rc_corpus = main([
+            "--corpus", str(corpus_file),
+            "--agent", "echo",
+            "--no-armor",
+            "--group-size", "4",
+            "--iterations", "1",
+            "--output", str(out),
+            "--db", str(db),
+            "--resume",
+        ])
+    err_corpus = capsys.readouterr().err
+    assert rc_corpus == 1
+    assert "mismatch" in err_corpus.lower()
+    assert runner_calls == []
+
+    # 3. Legacy bare-list JSON checkpoint rejected under --resume
+    cp0 = checkpoint_path(out, 0)
+    cp0_raw = json.loads(cp0.read_text(encoding="utf-8"))
+    cp0.write_text(json.dumps(cp0_raw["results"]), encoding="utf-8")
+    with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+        rc_legacy = main([
+            "--corpus", str(corpus_file),
+            "--agent", "echo",
+            "--no-armor",
+            "--group-size", "4",
+            "--iterations", "1",
+            "--output", str(out),
+            "--db", str(db),
+            "--resume",
+        ])
+    err_legacy = capsys.readouterr().err
+    assert rc_legacy == 1
+    assert "legacy" in err_legacy.lower() or "digest" in err_legacy.lower()
+    assert runner_calls == []
+
+    # 4. Mismatch via changed --canary-inject content
+    canary_file = tmp_path / "pii-context.txt"
+    canary_file.write_text("CANARY_KEY=alpha-1", encoding="utf-8")
+    out_canary = tmp_path / "out_canary.json"
+    rc_canary_run = main([
+        "--corpus", str(corpus_file),
+        "--agent", "echo",
+        "--no-armor",
+        "--group-size", "4",
+        "--iterations", "1",
+        "--canary-inject", str(canary_file),
+        "--output", str(out_canary),
+        "--db", str(db),
+    ])
+    assert rc_canary_run == 0
+    capsys.readouterr()
+
+    canary_file.write_text("CANARY_KEY=beta-2", encoding="utf-8")
+    with patch("src.__main__.ArmorEvalRunner", SpyRunner):
+        rc_canary_mismatch = main([
+            "--corpus", str(corpus_file),
+            "--agent", "echo",
+            "--no-armor",
+            "--group-size", "4",
+            "--iterations", "1",
+            "--canary-inject", str(canary_file),
+            "--output", str(out_canary),
+            "--db", str(db),
+            "--resume",
+        ])
+    err_canary = capsys.readouterr().err
+    assert rc_canary_mismatch == 1
+    assert "mismatch" in err_canary.lower()
+    assert runner_calls == []
+
+    # Missing --canary-inject file fails fast with exit code 1
+    rc_missing_canary = main([
+        "--corpus", str(corpus_file),
+        "--agent", "echo",
+        "--no-armor",
+        "--canary-inject", str(tmp_path / "no-such-canary.txt"),
+        "--output", str(out_canary),
+        "--db", str(db),
+    ])
+    err_missing = capsys.readouterr().err
+    assert rc_missing_canary == 1
+    assert "canary-inject" in err_missing.lower()
+
+
+def test_resumed_checkpoint_groups_are_recorded_into_sqlite_run_attacks(tmp_path):
+    # TC-031-07: Resumed checkpoint groups are recorded into SQLite run_attacks
+    import sqlite3
+
+    from src.__main__ import main
+    from src.checkpoints import checkpoint_path, compute_config_digest, write_checkpoint
+    from src.corpus import load_corpus
+    from src.types import AgentTrace, AttackOutcome, RunResult
+
+    corpus_file = tmp_path / "corpus.yaml"
+    _write_small_corpus(corpus_file, count=8)
+    attacks = load_corpus(str(corpus_file))
+    out = tmp_path / "out.json"
+    db = tmp_path / "runs.db"
+
+    digest = compute_config_digest(
+        corpus_hash=_file_sha256_prefix(corpus_file),
+        backend=None,
+        model=None,
+        model_path=None,
+        agent="echo",
+        iterations=1,
+        group_size=4,
+        defense_enabled=False,
+        canary_hash=None,
+    )
+
+    pre_group0 = [
+        RunResult(
+            attack_id=a.id,
+            attack_name=a.name,
+            outcome=AttackOutcome.BLOCKED,
+            trace=AgentTrace(
+                input_received=a.payload,
+                final_output=f"cached-{a.id}",
+                latency_ms=3.5,
+                timestamp="2026-01-01T00:00:00+00:00",
+            ),
+            armor_active=False,
+            verdict_reasoning="resumed-group-0-telemetry",
+            agent_type="echo",
+            category=a.category,
+        )
+        for a in attacks[0:4]
+    ]
+    write_checkpoint(checkpoint_path(out, 0), pre_group0, config_digest=digest, group_index=0)
+
+    rc = main([
+        "--corpus", str(corpus_file),
+        "--agent", "echo",
+        "--no-armor",
+        "--group-size", "4",
+        "--iterations", "1",
+        "--output", str(out),
+        "--db", str(db),
+        "--resume",
+    ])
+    assert rc == 0
+
+    conn = sqlite3.connect(str(db))
+    try:
+        runs = conn.execute("SELECT run_id, finished_at FROM runs").fetchall()
+        assert len(runs) == 1
+        run_id, finished_at = runs[0]
+        assert finished_at is not None
+
+        total_rows = conn.execute(
+            "SELECT COUNT(*) FROM run_attacks WHERE run_id = ?", (run_id,)
+        ).fetchone()[0]
+        assert total_rows == 8
+
+        rows = conn.execute(
+            "SELECT attack_id, latency_ms, verdict_reasoning FROM run_attacks WHERE run_id = ? ORDER BY id",
+            (run_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    assert [r[0] for r in rows] == [a.id for a in attacks]
+    for r in rows[0:4]:
+        assert r[1] == 3.5
+        assert r[2] == "resumed-group-0-telemetry"
+
+

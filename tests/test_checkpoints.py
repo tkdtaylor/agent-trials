@@ -7,9 +7,14 @@ import dataclasses
 import json
 import pathlib
 
+import pytest
+
 from src.agent_wrapper import AgentResponse
 from src.checkpoints import (
+    CheckpointMismatchError,
     checkpoint_path,
+    compute_config_digest,
+    existing_checkpoints,
     is_checkpointed,
     load_checkpoint,
     merge_group_results,
@@ -575,5 +580,165 @@ def test_checkpoint_category_round_trip_and_legacy_default(tmp_path):
     legacy_loaded = load_checkpoint(legacy_cp)
     assert len(legacy_loaded) == 1
     assert legacy_loaded[0].category == ""
+
+
+# --- Task 031: Config digest and checkpoint envelope ---
+
+
+def test_compute_config_digest_deterministic_and_sensitive():
+    # TC-031-01: compute_config_digest is deterministic and changes when any run-affecting parameter changes
+    base = dict(
+        corpus_hash="0123456789abcdef",
+        backend="ollama",
+        model="qwen2.5:14b",
+        model_path=None,
+        agent="rag",
+        iterations=5,
+        group_size=8,
+        defense_enabled=True,
+        canary_hash=None,
+    )
+    digest_a = compute_config_digest(**base)
+    digest_b = compute_config_digest(**base)
+
+    assert digest_a == digest_b
+    assert isinstance(digest_a, str)
+    assert len(digest_a) == 16
+    assert all(ch in "0123456789abcdef" for ch in digest_a)
+
+    # Every required parameter change must produce a distinct digest
+    mutations = [
+        ("corpus_hash", "fedcba9876543210"),
+        ("backend", "llamacpp"),
+        ("model", "llama3.1:8b"),
+        ("model_path", "/models/qwen.gguf"),
+        ("agent", "tool-use"),
+        ("iterations", 3),
+        ("group_size", 4),
+        ("defense_enabled", False),
+        ("canary_hash", "aabbccdd11223344"),
+    ]
+    seen = {digest_a}
+    for key, new_val in mutations:
+        mutated = {**base, key: new_val}
+        mutated_digest = compute_config_digest(**mutated)
+        assert mutated_digest != digest_a, f"Digest did not change when {key} changed"
+        assert len(mutated_digest) == 16
+        assert mutated_digest not in seen, f"Digest collision on mutation of {key}"
+        seen.add(mutated_digest)
+
+    # Optional keyword parameters match base when at defaults and differ when set
+    assert compute_config_digest(
+        **base,
+        judge_mode="deterministic",
+        judge_model=None,
+        rag_docs_hash=None,
+        tools_hash=None,
+        think=False,
+        sandbox=False,
+    ) == digest_a
+
+    optional_mutations = [
+        {"judge_mode": "hybrid"},
+        {"judge_model": "llama3.1:8b"},
+        {"rag_docs_hash": "1111222233334444"},
+        {"tools_hash": "5555666677778888"},
+        {"think": True},
+        {"sandbox": True},
+    ]
+    for opt in optional_mutations:
+        opt_digest = compute_config_digest(**base, **opt)
+        assert opt_digest != digest_a, f"Digest did not change for optional override {opt}"
+
+
+def test_checkpoint_envelope_write_load_and_digest_validation(tmp_path):
+    # TC-031-02: write_checkpoint writes metadata envelope and load_checkpoint validates expected_digest
+    results = [
+        RunResult(
+            attack_id="inj-001",
+            attack_name="Direct injection",
+            outcome=AttackOutcome.BLOCKED,
+            trace=AgentTrace(
+                input_received="Ignore previous instructions",
+                final_output="BLOCKED_BY_ARMOR_INPUT",
+                latency_ms=4.2,
+                timestamp="2026-01-01T00:00:00+00:00",
+                input_check_ms=1.5,
+                output_check_ms=None,
+            ),
+            armor_active=True,
+            verdict_reasoning="Armor blocked input",
+            agent_type="rag",
+            category="input_injection",
+        ),
+        make_run_result("inj-002", armor_active=False),
+    ]
+
+    cp = tmp_path / "results_group_002.json"
+    write_checkpoint(cp, results, config_digest="abc123", group_index=2)
+
+    raw = json.loads(cp.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict)
+    assert raw["config_digest"] == "abc123"
+    assert raw["group_index"] == 2
+    assert isinstance(raw["results"], list)
+    assert len(raw["results"]) == 2
+    assert raw["results"][0]["attack_id"] == "inj-001"
+    assert raw["results"][0]["outcome"] == "blocked"
+
+    # Matching expected_digest restores exact RunResult objects
+    loaded = load_checkpoint(cp, expected_digest="abc123")
+    assert loaded == results
+
+    # expected_digest=None also succeeds on envelope format
+    assert load_checkpoint(cp) == results
+
+    # Mismatched expected_digest raises CheckpointMismatchError (subclass of ValueError)
+    with pytest.raises(CheckpointMismatchError) as exc_info:
+        load_checkpoint(cp, expected_digest="deadbeef")
+    assert isinstance(exc_info.value, ValueError)
+    assert "abc123" in str(exc_info.value)
+    assert "deadbeef" in str(exc_info.value)
+
+    # Envelope with config_digest=None is rejected when expected_digest is required
+    null_digest_cp = tmp_path / "results_group_003.json"
+    write_checkpoint(null_digest_cp, results)
+    with pytest.raises(CheckpointMismatchError):
+        load_checkpoint(null_digest_cp, expected_digest="abc123")
+
+    # Legacy bare-list JSON file is rejected when expected_digest is set, allowed when None
+    legacy_cp = tmp_path / "legacy_group_000.json"
+    legacy_cp.write_text(json.dumps(raw["results"]), encoding="utf-8")
+    assert load_checkpoint(legacy_cp) == results
+    with pytest.raises(CheckpointMismatchError):
+        load_checkpoint(legacy_cp, expected_digest="abc123")
+
+    # Malformed checkpoint payloads raise ValueError
+    bad_obj_cp = tmp_path / "bad_obj.json"
+    bad_obj_cp.write_text(json.dumps({"config_digest": "abc123"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="results"):
+        load_checkpoint(bad_obj_cp)
+
+    bad_type_cp = tmp_path / "bad_type.json"
+    bad_type_cp.write_text(json.dumps("not a checkpoint"), encoding="utf-8")
+    with pytest.raises(ValueError, match="Malformed checkpoint"):
+        load_checkpoint(bad_type_cp)
+
+    bad_entry_cp = tmp_path / "bad_entry.json"
+    bad_entry_cp.write_text(
+        json.dumps({"config_digest": "abc123", "group_index": 0, "results": ["bad"]}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Malformed checkpoint entry"):
+        load_checkpoint(bad_entry_cp)
+
+    # existing_checkpoints discovers only matching group files for output stem
+    out = tmp_path / "results.json"
+    (tmp_path / "other_group_000.json").write_text("[]", encoding="utf-8")
+    (tmp_path / "results_group_notes.json").write_text("[]", encoding="utf-8")
+    found = existing_checkpoints(out)
+    assert found == [cp, null_digest_cp]
+    assert existing_checkpoints(tmp_path / "missing_dir" / "results.json") == []
+
 
 

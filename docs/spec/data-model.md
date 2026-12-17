@@ -73,6 +73,8 @@ latency_ms          REAL                Latency for this single attack run
 verdict_reasoning   TEXT                judge_outcome() reasoning string
 ```
 
+Both freshly executed groups and checkpointed groups loaded via `--resume` are recorded into `run_attacks` under the active `run_id`.
+
 ---
 
 ## In-memory state
@@ -262,6 +264,23 @@ Contains every key of the Benchmark summary dict above, plus:
 ```
 
 CLI stdout prints only the Benchmark summary dict (without `"results"`) for terminal readability; the `--output` file contains both the summary fields and the full serialized `"results"` list.
+
+### Format: Group checkpoint JSON file (`{output.stem}_group_{NNN}.json`)
+
+**Producer:** `src/checkpoints.py:write_checkpoint()` invoked by `src/__main__.py:main()` after each freshly executed group
+**Consumer:** `src/checkpoints.py:load_checkpoint()` invoked by `src/__main__.py:main()` when `--resume` is active
+
+```
+{
+  "config_digest": str | null,          # 16-char SHA-256 hex prefix from compute_config_digest()
+  "group_index": int | null,            # 0-based group index
+  "results": [ ...RunResult dicts... ]  # same per-result JSON schema as CLI results JSON "results"
+}
+```
+
+- **Config digest inputs:** `compute_config_digest()` hashes canonical JSON (`sort_keys=True`) over `(corpus_hash, backend, model, model_path, agent, iterations, group_size, defense_enabled, canary_hash)` plus any non-default `judge_mode`, `judge_model`, `rag_docs_hash`, `tools_hash`, `think`, or `sandbox` overrides, returning the first 16 lowercase hex characters of SHA-256.
+- **Validation and legacy compatibility:** `load_checkpoint(path, expected_digest=...)` accepts legacy bare-list JSON checkpoint files only when `expected_digest is None`. When `expected_digest` is provided (always set during CLI `--resume`), any missing digest, legacy bare-list file, or differing `config_digest` raises `CheckpointMismatchError(ValueError)` and causes the CLI to exit with code 1.
+- **Telemetry replay:** When a group is loaded from a validated checkpoint under `--resume`, `src/__main__.py` inserts every restored `RunResult` into SQLite `run_attacks` under the active `run_id` so `runs.db` contains the full set of attack rows across both resumed and freshly executed groups.
 
 ---
 
