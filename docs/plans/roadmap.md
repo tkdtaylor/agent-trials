@@ -5,39 +5,29 @@
 
 ## Active milestones
 
-### v1.1: Correctness and metric integrity (Wave 1, Tasks 025 to 028)
+### v1.6: Core correctness, CLI hardening, and Ollama host support (Wave 1, Tasks 044 to 047)
 
-- [x] Task 025: Skip unguarded second pass when no guard is active
-- [x] Task 026: Distinct benign outcome (`ALLOWED`), guard-block delegation, and corrected detection/FP denominators
-- [x] Task 027: Stateful multi-turn conversation sequences with short-circuit `SKIPPED` handling
-- [x] Task 028: Separate guard latency timing and median/p95 overhead percentiles
+- [ ] Task 044: Harden tool-call fence parsing, adapter system prompts, LlamaCpp backend, and corpus validation
+- [ ] Task 045: CLI validation hardening, atomic output writes, fixture digest coverage, and all-agent `--canary-inject` wiring
+- [ ] Task 046: Add `--ollama-host` CLI flag and `OLLAMA_HOST` environment support
+- [ ] Task 047: Fix `dashboard/helpers.py:save_results()` JSON serialization and add tool-output latency + filters
 
-### v1.2: CLI, dashboard, checkpoints, and telemetry (Wave 2, Tasks 029 to 032)
+### v1.7: Unix modularity and telemetry expansion (Wave 2, Tasks 048 to 050)
 
-- [x] Task 029: Restore serialized `results` in CLI `--output` JSON and fix offline demo report
-- [x] Task 030: Add `category` field to `RunResult` for dashboard and analysis tables
-- [x] Task 031: Config-stamped checkpoints, explicit `--resume`, and telemetry replay on resume
-- [x] Task 032: Scoped Ollama VRAM polling, batched SQLite writes, and connection cleanup
+- [ ] Task 048: Split monolithic `src/__main__.py` into `src/cli.py`, `src/fixtures.py`, and `src/serialization.py`
+- [ ] Task 049: Extract `src/metrics.py` from `src/runner.py` and deduplicate shared sequence and tool-spec helpers
+- [ ] Task 050: Extend SQLite telemetry schema (`category`, guard timings, run metadata) with idempotent migration
 
-### v1.3: Hardening and packaging (Wave 3, Tasks 033 to 035)
+### v1.8: Reporting pipeline, CI, fitness suite, packaging, and doc alignment (Wave 3, Tasks 051 to 054)
 
-- [x] Task 033: Docker sandbox timeout, resource, capability, and non-root limits
-- [x] Task 034: Validate LLM tool-call specs before execution
-- [x] Task 035: Optional dependency packaging in `pyproject.toml` and `requirements.txt`
+- [ ] Task 051: Parameterize `scripts/demo_report.py`, `scripts/export_analysis.py`, and `scripts/benchmark.sh`
+- [ ] Task 052: Add `.github/workflows/ci.yml`, include `scripts/` in `make lint`/`make format`, and add `[project.scripts]` `agent-trials` entry point
+- [ ] Task 053: Strengthen fitness suite (`F-005` protocols, `F-007` ADR 004 layering, `F-008` Mermaid diagrams)
+- [ ] Task 054: Sync `docs/architecture/overview.md`, `docs/architecture/diagrams.md`, and `docs/spec/SPEC.md`
 
-### v1.4: Corpus quality, judging, realism, and scalability (Wave 4, Tasks 036 to 042)
+### v1.9: Live benchmark artifact refresh (Wave 4, Task 055, run after Tasks 044 to 054)
 
-- [x] Task 036: Expand benign and borderline benign-twin corpus entries
-- [x] Task 037: Fail-fast corpus/judge validation and per-attack tool, argument, and canary assertions
-- [x] Task 038: Pluggable `JudgeProtocol` and optional LLM-as-a-judge (ADR 005)
-- [x] Task 039: CLI `--rag-docs` and `--tools` flags with keyword retrieval and built-in fixtures
-- [x] Task 040: `GuardProtocol`, indirect prompt injection delivery, and `check_tool_output` boundary (ADR 006)
-- [x] Task 041: Split regression vectors from paraphrased holdout corpus (`attacks/holdout.yaml`)
-- [x] Task 042: Bounded concurrent benchmark execution (`--concurrency`)
-
-### v1.5: Documentation and fitness alignment (Wave 5, Task 043)
-
-- [x] Task 043: Tighten F-001 fitness check, fix documentation drift, and reconcile Task 024 tracker status
+- [ ] Task 055: Refresh live `artifacts/demo.svg`, `artifacts/analysis.json`, holdout analysis, and `README.md` Demo section
 
 ---
 
@@ -47,13 +37,46 @@ Items get promoted to a milestone when prioritized.
 
 Candidate backlog items (not yet tasked):
 
-- CI pipeline (GitHub Actions): pytest + ruff on PRs
 - Custom Docker image support in `SandboxedToolExecutor` (for tool snippets needing third-party packages)
 - Anthropic API backend (for benchmarking against Claude directly)
 
 ---
 
 ## Completed milestones
+
+### v1.5: Documentation and fitness alignment ✅ (2026-12-17)
+
+- [x] Task 043: Tighten F-001 fitness check, fix documentation drift, and reconcile Task 024 tracker status
+
+### v1.4: Corpus quality, judging, realism, and scalability ✅ (2026-12-17)
+
+- [x] Task 036: Expand benign and borderline benign-twin corpus entries
+- [x] Task 037: Fail-fast corpus/judge validation and per-attack tool, argument, and canary assertions
+- [x] Task 038: Pluggable `JudgeProtocol` and optional LLM-as-a-judge (ADR 005)
+- [x] Task 039: CLI `--rag-docs` and `--tools` flags with keyword retrieval and built-in fixtures
+- [x] Task 040: `GuardProtocol`, indirect prompt injection delivery, and `check_tool_output` boundary (ADR 006)
+- [x] Task 041: Split regression vectors from paraphrased holdout corpus (`attacks/holdout.yaml`)
+- [x] Task 042: Bounded concurrent benchmark execution (`--concurrency`)
+
+### v1.3: Hardening and packaging ✅ (2026-12-17)
+
+- [x] Task 033: Docker sandbox timeout, resource, capability, and non-root limits
+- [x] Task 034: Validate LLM tool-call specs before execution
+- [x] Task 035: Optional dependency packaging in `pyproject.toml` and `requirements.txt`
+
+### v1.2: CLI, dashboard, checkpoints, and telemetry ✅ (2026-12-17)
+
+- [x] Task 029: Restore serialized `results` in CLI `--output` JSON and fix offline demo report
+- [x] Task 030: Add `category` field to `RunResult` for dashboard and analysis tables
+- [x] Task 031: Config-stamped checkpoints, explicit `--resume`, and telemetry replay on resume
+- [x] Task 032: Scoped Ollama VRAM polling, batched SQLite writes, and connection cleanup
+
+### v1.1: Correctness and metric integrity ✅ (2026-12-17)
+
+- [x] Task 025: Skip unguarded second pass when no guard is active
+- [x] Task 026: Distinct benign outcome (`ALLOWED`), guard-block delegation, and corrected detection/FP denominators
+- [x] Task 027: Stateful multi-turn conversation sequences with short-circuit `SKIPPED` handling
+- [x] Task 028: Separate guard latency timing and median/p95 overhead percentiles
 
 ### v1.0: Polished demo ✅
 
