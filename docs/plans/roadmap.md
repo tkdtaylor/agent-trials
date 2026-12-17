@@ -23,7 +23,7 @@
 - [x] Task 051: Parameterize `scripts/demo_report.py`, `scripts/export_analysis.py`, and `scripts/benchmark.sh`
 - [ ] Task 052: Add `.github/workflows/ci.yml`, include `scripts/` in `make lint`/`make format`, and add `[project.scripts]` `agent-trials` entry point
 - [x] Task 053: Strengthen fitness suite (`F-005` protocols, `F-007` ADR 004 layering, `F-008` Mermaid diagrams)
-- [ ] Task 054: Sync `docs/architecture/overview.md`, `docs/architecture/diagrams.md`, and `docs/spec/SPEC.md`
+- [x] Task 054: Sync `docs/architecture/overview.md`, `docs/architecture/diagrams.md`, and `docs/spec/SPEC.md`
 
 ### v1.9: Live benchmark artifact refresh (Wave 4, Task 055, run after Tasks 044 to 054)
 
