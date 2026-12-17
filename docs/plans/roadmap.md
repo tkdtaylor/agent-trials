@@ -16,7 +16,7 @@
 
 - [x] Task 048: Split monolithic `src/__main__.py` into `src/cli.py`, `src/fixtures.py`, and `src/serialization.py`
 - [x] Task 049: Extract `src/metrics.py` from `src/runner.py` and deduplicate shared sequence and tool-spec helpers
-- [ ] Task 050: Extend SQLite telemetry schema (`category`, guard timings, run metadata) with idempotent migration
+- [x] Task 050: Extend SQLite telemetry schema (`category`, guard timings, run metadata) with idempotent migration
 
 ### v1.8: Reporting pipeline, CI, fitness suite, packaging, and doc alignment (Wave 3, Tasks 051 to 054)
 
