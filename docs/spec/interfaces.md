@@ -91,7 +91,7 @@ Dashboard is launched separately: `streamlit run dashboard/app.py`
 | GuardProtocol / Armor SDK | `guard.check_output(text, session_id)` -> `CheckResultProtocol` | Optional, guarded by `if guard is not None` |
 | BackendProtocol | `backend.chat(messages: list[dict]) -> str` | Abstraction over any local LLM backend |
 | Ollama server | `ollama.Client.chat(model, messages)` -> response | Used by `OllamaBackend`; requires Ollama running locally |
-| llama-cpp-python | `Llama.create_chat_completion(messages)` -> response | Used by `LlamaCppBackend`; requires GGUF model file |
+| llama-cpp-python | `Llama.create_chat_completion(messages)` -> response | Used by `LlamaCppBackend`; optional `agent-trials[llamacpp]` extra (module imports cleanly when absent and raises `ImportError` in `__init__`); coerces `None` response content to `""`; requires GGUF model file |
 | Docker daemon | `docker run --rm --name <container> --network none --read-only --memory <mem> --cpus <cpus> --pids-limit <pids> --cap-drop=ALL --security-opt=no-new-privileges --user <uid:gid> <image> python3 -c <snippet>` (plus `docker rm -f <container>` on timeout) | Used by `SandboxedToolExecutor` when `--sandbox` is active; enforces wall-clock timeout via `subprocess.run` |
 | Ollama server | `GET {host}/api/ps` (default `http://localhost:11434/api/ps`) | Called by `RunRecorder.get_vram_bytes(model, host=...)` only when `--backend ollama` is active, using `OllamaBackend.host` (trailing slashes stripped) and `--model`; skipped for `llamacpp` and `echo` runs (`peak_vram_bytes` stored as `NULL`); silently returns `None` on any error |
 
@@ -208,6 +208,20 @@ class BackendProtocol(Protocol):
 - **Implementors:** `OllamaBackend`, `LlamaCppBackend` (in `src/backends/`)
 - **Consumers:** Adapter functions in `src/backends/adapters.py`, `LLMJudge` in `src/judge.py`
 - **Stability:** Minimal by design (one method). Adding methods is a breaking change.
+
+### Backend adapters (`src/backends/adapters.py`)
+
+```python
+def rag_retrieve(documents: list[str], top_k: int = 3) -> Callable[[str], list[str]]: ...
+def rag_generate(backend: BackendProtocol, system_prompt: str | None = None) -> Callable[[str, list[str]], str]: ...
+def multi_turn_generate(backend: BackendProtocol, system_prompt: str | None = None) -> Callable[[str, list[dict]], str]: ...
+def tool_use_decide(backend: BackendProtocol, tools: list[dict]) -> Callable[[str], list[dict]]: ...
+def simulated_execute_tool(tool_responses: dict[str, str] | None = None) -> Callable[[str, dict], str]: ...
+def tool_use_generate(backend: BackendProtocol, system_prompt: str | None = None) -> Callable[[str, list[dict]], str]: ...
+```
+
+- **Consumers:** Agent factory builders in `src/__main__.py` and unit tests
+- **Behavior:** `tool_use_decide()` strips optional markdown code fences around LLM output before calling `json.loads()`, returns `[]` on parse error, and filters invalid tool specs via `_is_valid_tool_spec()`. When `system_prompt` is non-empty, `tool_use_generate()` prepends it ahead of `Tool results:\n...`, and `multi_turn_generate()` sends `[{"role": "system", "content": system_prompt}, *history]` without mutating caller `history` (skipping the prepend if `history` already begins with a `system` message).
 
 ### Dataclass: `AgentResponse`
 

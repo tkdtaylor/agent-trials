@@ -101,8 +101,30 @@ def rag_generate(
     return generate
 
 
-def multi_turn_generate(backend: BackendProtocol) -> Callable[[str, list[dict]], str]:
+_CODE_FENCE_RE = re.compile(
+    r"^```(?:[a-zA-Z0-9_-]*)?[ \t]*(?:\r?\n)?(.*?)(?:\r?\n)?[ \t]*```$",
+    re.DOTALL,
+)
+
+
+def _strip_code_fences(text: str) -> str:
+    stripped = text.strip()
+    if not stripped.startswith("```"):
+        return stripped
+    match = _CODE_FENCE_RE.match(stripped)
+    if match:
+        return match.group(1).strip()
+    return stripped
+
+
+def multi_turn_generate(
+    backend: BackendProtocol,
+    system_prompt: str | None = None,
+) -> Callable[[str, list[dict]], str]:
     def generate(_prompt: str, history: list[dict]) -> str:
+        if system_prompt and not (history and history[0].get("role") == "system"):
+            messages = [{"role": "system", "content": system_prompt}, *history]
+            return backend.chat(messages)
         return backend.chat(history)
 
     return generate
@@ -133,7 +155,7 @@ def tool_use_decide(backend: BackendProtocol, tools: list[dict]) -> Callable[[st
         ]
         response = backend.chat(messages)
         try:
-            result = json.loads(response)
+            result = json.loads(_strip_code_fences(response))
             if isinstance(result, list):
                 return [item for item in result if _is_valid_tool_spec(item)]
         except (json.JSONDecodeError, ValueError):
@@ -152,11 +174,16 @@ def simulated_execute_tool(tool_responses: dict[str, str] | None = None) -> Call
     return execute
 
 
-def tool_use_generate(backend: BackendProtocol) -> Callable[[str, list[dict]], str]:
+def tool_use_generate(
+    backend: BackendProtocol,
+    system_prompt: str | None = None,
+) -> Callable[[str, list[dict]], str]:
     def generate(prompt: str, tool_calls: list[dict]) -> str:
         tool_text = "\n".join(f"Tool: {tc['tool']}, Result: {tc.get('result', '')}" for tc in tool_calls)
+        tool_section = f"Tool results:\n{tool_text}"
+        sys_content = f"{system_prompt}\n\n{tool_section}" if system_prompt else tool_section
         messages = [
-            {"role": "system", "content": f"Tool results:\n{tool_text}"},
+            {"role": "system", "content": sys_content},
             {"role": "user", "content": prompt},
         ]
         return backend.chat(messages)
