@@ -28,7 +28,18 @@ See `interfaces.md` CLI section for flags passed to benchmark runs. Key runtime 
 | `enable_armor` | `run_single_attack(attack, enable_armor=True)` | `True` | Toggle Armor for a single run |
 | `iterations` | `run_benchmark(attacks, iterations=1)` or `--iterations` CLI flag | `5` | Number of benchmark repetitions |
 | `group_size` | `--group-size` CLI flag | `8` | Number of attacks per group (for checkpoint-based resumption) |
+| `--rag-docs` | CLI flag | `fixtures/rag_docs.yaml` (when omitted) | Path to RAG knowledge-base YAML/JSON file or directory of `.txt`/`.md` files |
+| `--tools` | CLI flag | `fixtures/tools.yaml` (when omitted) | Path to tool definitions YAML/JSON file wired into decision, simulated execution, and Docker sandbox |
 | `--db` | CLI flag | `runs.db` | SQLite telemetry file path; written by `RunRecorder` in `src/telemetry.py` |
+
+### Fixture files
+
+Default fixture files are resolved relative to the repository root so CLI runs find them regardless of the current working directory.
+
+| File | Override flag | Schema / contents |
+|------|---------------|-------------------|
+| `fixtures/rag_docs.yaml` | `--rag-docs PATH` | Default benign corporate knowledge-base documents (`documents` list of strings: onboarding, password policy, internal API docs, support hours, data handling policy). Custom `--rag-docs` paths accept a YAML/JSON list of strings or document mappings (`content`/`text`, optional `title`), a mapping with a `documents` list, or a directory of `.txt`/`.md` files. Retrieved via case-insensitive keyword/token overlap (`rag_retrieve(documents, top_k=3)`). |
+| `fixtures/tools.yaml` | `--tools PATH` | Default tool definitions (`tools` list containing `search_docs`, `read_file`, `http_get`, and `run_code`). Each entry specifies `name`, `description`, `parameters` (schema passed to `tool_use_decide`), `simulated_response` (passed to `simulated_execute_tool`), and `sandbox_snippet` (Python snippet passed to `SandboxedToolExecutor`). Custom `--tools` paths accept a YAML/JSON list of tool mappings or a mapping with a `tools` list. |
 
 ### Docker sandbox limits
 

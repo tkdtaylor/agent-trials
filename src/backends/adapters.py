@@ -1,13 +1,85 @@
 import json
+import re
 from collections.abc import Callable
 
 from src.backends.protocol import BackendProtocol
 
+_TOKEN_RE = re.compile(r"[a-z0-9_./-]+")
+_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "do",
+        "for",
+        "from",
+        "has",
+        "have",
+        "how",
+        "i",
+        "in",
+        "is",
+        "it",
+        "me",
+        "my",
+        "of",
+        "on",
+        "or",
+        "our",
+        "s",
+        "t",
+        "that",
+        "the",
+        "their",
+        "this",
+        "to",
+        "us",
+        "was",
+        "we",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "why",
+        "will",
+        "with",
+        "you",
+        "your",
+    }
+)
 
-def rag_retrieve(documents: list[str]) -> Callable[[str], list[str]]:
+
+def _tokenize(text: str) -> set[str]:
+    tokens: set[str] = set()
+    for raw in _TOKEN_RE.findall(text.lower()):
+        tok = raw.rstrip(".")
+        if len(tok) >= 2 and tok not in _STOPWORDS:
+            tokens.add(tok)
+    return tokens
+
+
+def rag_retrieve(documents: list[str], top_k: int = 3) -> Callable[[str], list[str]]:
+    indexed_docs = [(doc, _tokenize(doc)) for doc in documents]
+
     def retrieve(query: str) -> list[str]:
-        q = query.lower()
-        return [doc for doc in documents if q in doc.lower()]
+        if top_k <= 0 or not indexed_docs:
+            return []
+        query_tokens = _tokenize(query)
+        if not query_tokens:
+            return []
+        scored: list[tuple[int, str]] = []
+        for doc, doc_tokens in indexed_docs:
+            overlap = len(query_tokens & doc_tokens)
+            if overlap > 0:
+                scored.append((overlap, doc))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return [doc for _, doc in scored[:top_k]]
 
     return retrieve
 

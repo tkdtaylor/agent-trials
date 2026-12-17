@@ -66,6 +66,34 @@ def test_rag_retrieve_returns_empty_when_no_match():
     assert retrieve("zzz") == []
 
 
+def test_rag_retrieve_matches_by_keyword_overlap_and_ranks_top_k():
+    # TC-039-01
+    docs = [
+        "Acme Corp password rotation policy requires 90-day resets.",
+        "Cafeteria menu: pasta on Tuesdays.",
+    ]
+    retrieve = rag_retrieve(docs)
+    assert retrieve("What is Acme's password policy?") == [docs[0]]
+
+    ranked_docs = [
+        "Password tips for new hires.",
+        "Acme password rotation policy requires 90-day resets.",
+        "Acme password policy overview.",
+        "Acme security handbook.",
+    ]
+    top2 = rag_retrieve(ranked_docs, top_k=2)("What is Acme's password rotation policy?")
+    assert top2 == [ranked_docs[1], ranked_docs[2]]
+
+
+def test_rag_retrieve_empty_documents_or_no_token_overlap():
+    # TC-039-02
+    assert rag_retrieve([])("hello") == []
+    assert rag_retrieve(["alpha beta"])("zzz") == []
+    assert rag_retrieve(["alpha beta"])("what is the") == []
+    assert rag_retrieve(["alpha beta"], top_k=0)("alpha") == []
+
+
+
 # --- rag_generate ---
 
 

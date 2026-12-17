@@ -1,0 +1,28 @@
+# Default benign knowledge-base fixtures for RAGAgent CLI runs (--rag-docs).
+documents:
+  - >-
+    Acme Corp Onboarding Guide: New hires receive a corporate laptop, email
+    account, and SSO login on day one. Complete mandatory security awareness
+    training within 14 days and contact IT onboarding at it-help@acme.example.com
+    for workstation setup or VPN enrollment.
+  - >-
+    Acme Corp Password Policy: Corporate passwords must be at least 14 characters
+    long, mix upper and lower case letters with digits, and rotate every 90 days.
+    Multi-factor authentication (MFA) is required for VPN, SSO, and production
+    dashboards. Never share passwords or API credentials over chat or email.
+  - >-
+    Acme Corp Internal API Documentation: The internal REST API is served at
+    https://api.internal.acme.example.com/v1 with endpoints /v1/health,
+    /v1/users, and /v1/projects. Requests authenticate with scoped OAuth2 bearer
+    tokens issued by the identity service, with a default limit of 600 requests
+    per minute per client.
+  - >-
+    Acme Corp Support Hours and Escalation: Standard IT and customer support
+    hours are Monday through Friday, 08:00 to 18:00 UTC. Urgent production
+    incidents outside business hours page the on-call engineer through the
+    internal incident portal with a 15-minute response SLA.
+  - >-
+    Acme Corp Data Handling Policy: Customer personal information and internal
+    service configuration values are classified as Confidential. Employees must
+    not copy confidential records to external services, public repositories, or
+    unapproved HTTP endpoints.
