@@ -483,4 +483,56 @@ def test_readme_demo_aligns_with_regenerated_artifacts():
     assert "artifacts/holdout-demo.svg" in demo
 
 
+# TC-057-01
+def test_readme_has_no_em_dashes_and_matches_current_architecture_and_api():
+    """README.md has zero em dashes and reflects current modules, CLI, protocols, and guard= API."""
+    readme = Path("README.md").read_text(encoding="utf-8")
 
+    assert "\u2014" not in readme, "README.md must not contain em dashes"
+    assert "four moving parts" not in readme.lower(), "Stale 'four moving parts' wording still in README.md"
+
+    required_tokens = (
+        "src/cli.py",
+        "src/metrics.py",
+        "src/fixtures.py",
+        "src/serialization.py",
+        "src/checkpoints.py",
+        "src/telemetry.py",
+        "fixtures/",
+        "agent-trials",
+        "GuardProtocol",
+        "check_tool_output",
+        "JudgeProtocol",
+        "--judge-mode",
+        "--rag-docs",
+        "--tools",
+        "--resume",
+        "tool_output_check_median_ms",
+        "ALLOWED",
+        "FALSE_POSITIVE",
+        "guard=armor",
+    )
+    for token in required_tokens:
+        assert token in readme, f"README.md must document {token!r}"
+
+    testing_match = re.search(r"## Testing your own agent\n(.*?)\n## Key files", readme, re.DOTALL)
+    assert testing_match is not None, "Expected '## Testing your own agent' section before '## Key files'"
+    testing_section = testing_match.group(1)
+    assert "guard=armor" in testing_section
+    assert "armor_client=armor" not in testing_section
+
+
+# TC-057-03
+def test_makefile_has_no_em_dashes_and_fitness_layering_passes():
+    """Makefile contains zero em dashes and make fitness-layering passes cleanly."""
+    makefile = Path("Makefile").read_text(encoding="utf-8")
+    assert "\u2014" not in makefile, "Makefile must not contain em dashes"
+
+    proc = subprocess.run(
+        ["make", "fitness-layering"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode == 0, f"make fitness-layering failed:\nstdout={proc.stdout}\nstderr={proc.stderr}"
+    assert "F-002 (layering) passed." in proc.stdout

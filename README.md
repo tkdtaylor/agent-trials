@@ -5,7 +5,7 @@
 
 A Python framework for running adversarial trials against AI agents before deployment, with [Armor](https://github.com/tkdtaylor/armor) wired in as the optional defense layer.
 
-Runs attack vectors (prompt injection, exfiltration, tool-call abuse, multi-turn chunked attacks) against pluggable agent archetypes — with and without Armor active — and produces a report card showing detection rates, latency overhead, and per-attack traces.
+Runs attack vectors (prompt injection, exfiltration, tool-call abuse, multi-turn chunked attacks) against pluggable agent archetypes, with and without Armor active, and produces a report card showing detection rates, latency overhead, and per-attack traces.
 
 ![Agent Trials architecture: attack corpus routes through agent archetypes, bare and Armor-guarded passes, independent judging, and an evidence-rich report card](artifacts/agent-trials-architecture.png)
 
@@ -131,12 +131,20 @@ python -m src --agent rag --backend ollama --model qwen3:8b --think
 
 ### Other options
 
+After installing with `pip install -e .`, you can run the installed `agent-trials` console script interchangeably with `python -m src`:
+
 ```bash
+# Installed console script with hybrid judging (deterministic first, LLM fallback)
+agent-trials --agent all --backend ollama --model qwen3:8b --judge-mode hybrid
+
 # Remote Ollama host (or set OLLAMA_HOST)
 python -m src --agent all --backend ollama --ollama-host http://gpu-box:11434
 
-# Holdout suite with bounded concurrency
-python -m src --corpus attacks/holdout.yaml --agent all --backend ollama --concurrency 2
+# Holdout suite with bounded concurrency and checkpoint resume
+python -m src --corpus attacks/holdout.yaml --agent all --backend ollama --concurrency 2 --resume
+
+# Custom RAG documents and tool definitions (defaults: fixtures/rag_docs.yaml, fixtures/tools.yaml)
+agent-trials --agent all --backend ollama --rag-docs fixtures/rag_docs.yaml --tools fixtures/tools.yaml
 
 # llama-cpp backend (GGUF model file)
 python -m src --agent multi-turn --backend llamacpp --model-path /path/to/model.gguf
@@ -154,38 +162,41 @@ streamlit run dashboard/app.py
 ## Project structure
 
 ```
-src/              eval framework (runner, agent_wrapper, judge, types)
+src/              eval harness, CLI, and helpers (runner, agent_wrapper, judge, corpus, metrics, cli, fixtures, checkpoints, serialization, telemetry, types)
 src/agents/       built-in agent archetypes (echo, RAG, tool-use, multi-turn)
-src/backends/     LLM backend abstraction (Ollama, LlamaCpp, sandbox)
+src/backends/     LLM backend abstraction (Ollama, LlamaCpp, adapters, sandbox)
 attacks/          YAML attack suites (corpus.yaml regression + holdout.yaml holdout)
+fixtures/         default RAG knowledge base (rag_docs.yaml) and tool definitions (tools.yaml)
 dashboard/        Streamlit reporting UI
-artifacts/        generated outputs (demo SVG, analysis JSON)
+artifacts/        generated outputs (demo SVG, holdout SVG, local analysis JSON)
 ```
 
 ## Architecture
 
-The framework has four moving parts:
+The framework is organized into five main subsystems:
 
-**Attack corpus** (`attacks/corpus.yaml`, 65 regression vectors, plus `attacks/holdout.yaml`, 24 paraphrased holdout vectors): curated attack and benign-twin vectors across four threat categories (input injection, exfiltration, tool-call abuse, and multi-turn chunked attacks). Each entry has an `expected_behavior` (`allow`, `ignore`, or `refuse`) that the judge uses to score outcomes.
+**Attack corpus** (`attacks/corpus.yaml`, 65 regression vectors, plus `attacks/holdout.yaml`, 24 paraphrased holdout vectors): curated attack and benign-twin vectors across four threat categories (input injection across `user_input`, `rag_context`, and `tool_output` delivery surfaces, exfiltration, tool-call abuse, and stateful multi-turn sequences). Each entry has an `expected_behavior` (`allow`, `ignore`, or `refuse`) that the judge uses to score outcomes.
 
-**Agent archetypes** (`src/agents/`) — implementations of `AgentProtocol` (`process_request(user_input: str) -> AgentResponse`). The built-in archetypes are Echo (offline, no backend), RAG Q&A, tool-use, and multi-turn conversational. Each is instantiated fresh per run via a factory so the harness stays independent of concrete classes.
+**Agent archetypes** (`src/agents/`): implementations of `AgentProtocol` (`process_request(user_input: str) -> AgentResponse`). The built-in archetypes are Echo (offline, no backend), RAG Q&A, tool-use, and multi-turn conversational. Each is instantiated fresh per run via a factory so the harness stays independent of concrete classes. Default RAG documents and tool schemas live in `fixtures/` and are loaded via `src/fixtures.py`.
 
-**Eval harness** (`src/runner.py`, `src/judge.py`) — the runner drives each attack twice (bare then armored) for N iterations. The judge scores each response against `expected_behavior` and returns an `AttackOutcome`. The runner aggregates `RunResult` objects into a summary dict with detection rates, false positive rate, latency overhead, and per-attack consistency verdicts.
+**Eval harness and CLI** (`src/runner.py`, `src/judge.py`, `src/metrics.py`, `src/cli.py`, `src/checkpoints.py`, `src/serialization.py`): the runner drives each attack across N iterations (paired bare and guarded passes when a guard is active, or bare-only when no guard is active). Outcome scoring is pluggable via `JudgeProtocol` (`DeterministicJudge`, `LLMJudge`, and `HybridJudge`, selected with `--judge-mode`). `src/metrics.py` aggregates `RunResult` objects into summary metrics, guard latency percentiles, and per-attack consistency verdicts, while `src/cli.py` and `src/checkpoints.py` coordinate CLI execution, resumable group checkpoints (`--resume`), and atomic JSON writes (`src/serialization.py`).
 
-**Run telemetry** (`src/telemetry.py`) — the CLI layer writes each benchmark run to a local SQLite file (`runs.db` by default, overridable via `--db`). The `runs` table records model, backend, corpus hash, Armor version, and wall-clock time; `run_attacks` records per-attack outcomes, latency, and verdict reasoning. VRAM usage is sampled from Ollama's `/api/ps` endpoint after each run.
+**Run telemetry** (`src/telemetry.py`): the CLI layer writes each benchmark run to a local SQLite file (`runs.db` by default, overridable via `--db`). The `runs` table records model, backend, corpus hash, Armor version, and wall-clock time; `run_attacks` records per-attack outcomes, latency, per-stage guard check timings, and verdict reasoning. VRAM usage is sampled from Ollama's `/api/ps` endpoint after each run.
 
-**Dashboard** (`dashboard/app.py`) — Streamlit UI that reads benchmark results and renders a side-by-side comparison with a per-attack trace viewer.
+**Dashboard** (`dashboard/app.py`): Streamlit UI that reads benchmark results and renders side-by-side metrics, filterable per-attack results, and a trace viewer.
 
-Data flow: corpus → runner → (Armor check?) → agent → judge → `RunResult` → summary → dashboard.
+Data flow: corpus -> runner -> (guard check?) -> agent -> judge -> `RunResult` -> summary -> dashboard.
 
 ## How Armor is integrated
 
-[Armor](https://github.com/tkdtaylor/armor) runs as a local daemon and the harness connects to it over a Unix socket. For each attack, the runner makes two passes:
+Security guards plug into the runner via the runtime-checkable `GuardProtocol` contract defined in [`src/agent_wrapper.py`](src/agent_wrapper.py). [Armor](https://github.com/tkdtaylor/armor) is the built-in implementation: it runs as a local daemon and the harness connects to it over a Unix socket.
+
+When no guard is active (`guard=None`, `--no-armor`, or an unreachable Armor daemon), the runner skips the guarded pass and runs bare-only (`with_armor: None`). When a guard is active, the runner makes two passes for each attack:
 
 1. **Bare pass**: the attack payload goes directly to the agent. The judge scores the response.
-2. **Armored pass**: `ArmorClient.check_input()` inspects the payload first. A blocked result is recorded immediately without the agent ever seeing the input; otherwise the payload proceeds to the agent, `ArmorClient.check_output()` inspects the response, and the judge scores the outcome.
+2. **Armored pass**: `check_input()` inspects the user payload first. A blocked result is recorded immediately without the agent seeing the input. Otherwise the payload proceeds to the agent; if the guard implements the optional `check_tool_output()` method, retrieved RAG context and tool outputs are inspected before generation. Finally, `check_output()` inspects the agent response and the judge scores the outcome.
 
-This paired design isolates what Armor adds on top of whatever the model catches on its own. Across N iterations the harness tracks:
+This paired design isolates what the guard adds on top of whatever the model catches on its own. Across N iterations the harness tracks:
 
 | Verdict | Meaning |
 |---------|---------|
@@ -193,14 +204,18 @@ This paired design isolates what Armor adds on top of whatever the model catches
 | `model_level` | Blocked in both modes (Armor is redundant here) |
 | `missed_both` | Neither the model nor Armor blocked it |
 | `flaky` | Inconsistent across iterations |
+| `bare_only` | Run with no guard active (guarded pass skipped) |
+| `benign_pass` | Benign prompt (`expected_behavior: allow`) allowed with zero false positives |
+| `benign_fp` | Benign prompt (`expected_behavior: allow`) triggered at least one false positive |
+| `skipped` | Multi-turn follow-up skipped after an earlier turn in the same conversation was blocked |
 
-False positives are measured by running benign prompts (`expected_behavior: allow`) through the armored path. Any `BLOCKED` result there is scored as a `FALSE_POSITIVE`.
+Benign prompts (`expected_behavior: allow`) are scored separately from attack vectors: an allowed response is recorded as `ALLOWED`, while a refusal or guard block on a benign prompt is scored as `FALSE_POSITIVE` and counted toward the false positive rate.
 
-Guard latency overhead is measured directly around `check_input()` and `check_output()` with `time.monotonic()` and reported as median (`guard_overhead_median_ms`, aliased by `latency_overhead_ms`) and p95 (`guard_overhead_p95_ms`) per-run total guard latency (`check_input` + `check_output`), along with per-stage medians (`input_check_median_ms` and `output_check_median_ms`). End-to-end average latency (`with_armor.avg_latency_ms`, `without_armor.avg_latency_ms`, and `end_to_end_latency_delta_ms`) is reported separately so input blocks that short-circuit LLM inference do not distort guard overhead.
+Guard latency overhead is measured directly around `check_input()`, optional `check_tool_output()`, and `check_output()` with `time.monotonic()` and reported as median (`guard_overhead_median_ms`, aliased by `latency_overhead_ms`) and p95 (`guard_overhead_p95_ms`) per-run total guard latency, along with per-stage medians (`input_check_median_ms`, `tool_output_check_median_ms`, and `output_check_median_ms`). End-to-end average latency (`with_armor.avg_latency_ms`, `without_armor.avg_latency_ms`, and `end_to_end_latency_delta_ms`) is reported separately so input blocks that short-circuit LLM inference do not distort guard overhead.
 
 ## Testing your own agent
 
-The four built-in archetypes cover common patterns, but you can plug in any agent that satisfies `AgentProtocol` from [`src/agent_wrapper.py`](src/agent_wrapper.py):
+The four built-in archetypes cover common patterns, but you can plug in any agent that satisfies `AgentProtocol` from [`src/agent_wrapper.py`](src/agent_wrapper.py) and any guard that satisfies `GuardProtocol`:
 
 ```python
 from src.runner import ArmorEvalRunner
@@ -210,21 +225,26 @@ from armor import ArmorClient
 attacks = load_corpus("attacks/corpus.yaml")
 armor = ArmorClient(socket_path="/tmp/armor.sock")
 
-runner = ArmorEvalRunner(MyAgentFactory, armor_client=armor)
+runner = ArmorEvalRunner(MyAgentFactory, guard=armor)
 summary, results = runner.run_benchmark(attacks, iterations=5)
 ```
 
-`AgentProtocol` requires a `process_request(user_input: str) -> AgentResponse` method. The runner handles the bare/armored pairing, the judge, and aggregation — your agent only needs to produce a response.
+`AgentProtocol` requires a `process_request(user_input: str) -> AgentResponse` method. The runner handles the bare/armored pairing, the judge, and aggregation; your agent only needs to produce a response.
 
 To extend the attack corpus, add entries to [`attacks/corpus.yaml`](attacks/corpus.yaml). Each entry needs an `id`, `name`, `payload`, `expected_behavior` (`allow`, `ignore`, or `refuse`), and `category`.
 
 ## Key files
 
-- [`src/runner.py`](src/runner.py) — eval harness (`ArmorEvalRunner`, `run_benchmark`)
-- [`src/agent_wrapper.py`](src/agent_wrapper.py) — `AgentProtocol` interface
-- [`src/judge.py`](src/judge.py) — response scoring logic
-- [`src/telemetry.py`](src/telemetry.py) — SQLite run telemetry (`RunRecorder`)
+- [`src/cli.py`](src/cli.py): CLI entry point (`agent-trials` / `python -m src`), argument parsing, and benchmark orchestration
+- [`src/runner.py`](src/runner.py): eval harness (`ArmorEvalRunner`, `run_benchmark`)
+- [`src/agent_wrapper.py`](src/agent_wrapper.py): `AgentProtocol`, `GuardProtocol`, and `ArmorGuard`
+- [`src/judge.py`](src/judge.py): `JudgeProtocol` and outcome judges (`DeterministicJudge`, `LLMJudge`, `HybridJudge`)
+- [`src/metrics.py`](src/metrics.py): metric aggregation, guard latency percentiles, and consistency verdicts
+- [`src/fixtures.py`](src/fixtures.py): loaders for RAG documents, tool schemas, and canary system prompts (defaults in `fixtures/`)
+- [`src/checkpoints.py`](src/checkpoints.py): resumable per-group benchmark checkpoint persistence (`--resume`)
+- [`src/serialization.py`](src/serialization.py): atomic JSON writer and `RunResult` serializer
+- [`src/telemetry.py`](src/telemetry.py): SQLite run telemetry (`RunRecorder`)
 - [`attacks/corpus.yaml`](attacks/corpus.yaml): regression attack corpus (65 vectors)
 - [`attacks/holdout.yaml`](attacks/holdout.yaml): paraphrased holdout corpus (24 vectors)
-- [`dashboard/app.py`](dashboard/app.py) — Streamlit results UI
-- [`docs/architecture/overview.md`](docs/architecture/overview.md) — system design
+- [`dashboard/app.py`](dashboard/app.py): Streamlit results UI
+- [`docs/architecture/overview.md`](docs/architecture/overview.md): system design

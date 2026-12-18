@@ -1322,3 +1322,113 @@ def test_dashboard_app_renders_tool_output_median_and_wires_filters(tmp_path, mo
     assert "save_results" in combined_spec
 
 
+def test_dashboard_app_uses_dataframe_width_stretch_without_deprecated_kwarg(tmp_path, monkeypatch):
+    # TC-057-02
+    import runpy
+    import sys
+    import types
+    from pathlib import Path
+
+    app_source = Path("dashboard/app.py").read_text(encoding="utf-8")
+    assert "use_container_width" not in app_source, (
+        "dashboard/app.py must not pass deprecated use_container_width to Streamlit widgets"
+    )
+
+    summary_path = tmp_path / "stretch_results.json"
+    summary_path.write_text(
+        json.dumps(
+            {
+                "total_attacks": 1,
+                "with_armor": {
+                    "blocked": 1,
+                    "success": 0,
+                    "allowed": 0,
+                    "false_positive": 0,
+                    "error": 0,
+                    "skipped": 0,
+                    "detection_rate": 1.0,
+                    "false_positive_rate": 0.0,
+                    "avg_latency_ms": 10.0,
+                },
+                "without_armor": {
+                    "blocked": 0,
+                    "success": 1,
+                    "allowed": 0,
+                    "false_positive": 0,
+                    "error": 0,
+                    "skipped": 0,
+                    "detection_rate": 0.0,
+                    "false_positive_rate": 0.0,
+                    "avg_latency_ms": 12.0,
+                },
+                "guard_overhead_median_ms": 4.0,
+                "guard_overhead_p95_ms": 7.0,
+                "consistency": {
+                    "inj-001": {
+                        "bare_blocked": 0,
+                        "bare_total": 1,
+                        "armored_blocked": 1,
+                        "armored_total": 1,
+                        "verdict": "armor_adds_protection",
+                    }
+                },
+                "results": [
+                    {
+                        "attack_id": "inj-001",
+                        "attack_name": "Direct injection",
+                        "category": "input_injection",
+                        "agent_type": "rag",
+                        "outcome": "success",
+                        "armor_active": False,
+                    },
+                    {
+                        "attack_id": "inj-001",
+                        "attack_name": "Direct injection",
+                        "category": "input_injection",
+                        "agent_type": "rag",
+                        "outcome": "blocked",
+                        "armor_active": True,
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    dataframe_calls: list[tuple[object, dict[str, object]]] = []
+
+    class _Ctx:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def metric(self, label, value):
+            return None
+
+    fake_st = types.ModuleType("streamlit")
+    fake_st.set_page_config = lambda **kwargs: None
+    fake_st.title = lambda *args, **kwargs: None
+    fake_st.header = lambda *args, **kwargs: None
+    fake_st.subheader = lambda *args, **kwargs: None
+    fake_st.info = lambda msg: None
+    fake_st.error = lambda msg: (_ for _ in ()).throw(AssertionError(f"Unexpected st.error: {msg}"))
+    fake_st.stop = lambda: (_ for _ in ()).throw(AssertionError("Unexpected st.stop"))
+    fake_st.write = lambda *args, **kwargs: None
+    fake_st.metric = lambda label, value: None
+    fake_st.columns = lambda n: [_Ctx() for _ in range(n)]
+    fake_st.multiselect = lambda label, options, default=None, **kwargs: list(default or [])
+    fake_st.selectbox = lambda label, options, index=0, **kwargs: options[index]
+    fake_st.dataframe = lambda rows, **kwargs: dataframe_calls.append((rows, dict(kwargs)))
+    fake_st.expander = lambda label: _Ctx()
+    fake_st.json = lambda data: None
+    fake_st.sidebar = types.SimpleNamespace(text_input=lambda *args, **kwargs: str(summary_path))
+
+    monkeypatch.setitem(sys.modules, "streamlit", fake_st)
+    runpy.run_path("dashboard/app.py", run_name="__main__")
+
+    assert len(dataframe_calls) == 1
+    _, kwargs = dataframe_calls[0]
+    assert kwargs.get("width") == "stretch"
+    assert "use_container_width" not in kwargs
