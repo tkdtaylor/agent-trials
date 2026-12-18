@@ -80,11 +80,7 @@ class ArmorGuard:
             if result.blocked:
                 raise SecurityBlockedError("Armor blocked input")
 
-        check_tool_fn = (
-            getattr(self._guard, "check_tool_output", None)
-            if self._guard is not None
-            else None
-        )
+        check_tool_fn = getattr(self._guard, "check_tool_output", None) if self._guard is not None else None
         set_guard_fn = getattr(self._agent, "set_tool_output_guard", None)
         installed_callback = False
 

@@ -8,6 +8,7 @@ benchmark:
 
 lint:
 	ruff check src/ tests/ dashboard/ scripts/
+	ruff format --check src/ tests/ dashboard/ scripts/
 
 format:
 	ruff format src/ tests/ dashboard/ scripts/

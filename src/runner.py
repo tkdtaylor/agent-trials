@@ -79,10 +79,7 @@ class ArmorEvalRunner:
         if getattr(check_result, "blocked", False):
             return
         verdict_str = getattr(check_result, "verdict", None) or ""
-        is_advisory = (
-            str(verdict_str).lower() == "advisory"
-            or bool(getattr(check_result, "is_advisory", False))
-        )
+        is_advisory = str(verdict_str).lower() == "advisory" or bool(getattr(check_result, "is_advisory", False))
         if not is_advisory:
             return
         signal_id = getattr(check_result, "signal_id", "") or ""
@@ -231,9 +228,7 @@ class ArmorEvalRunner:
                 if tool_check.blocked:
                     reason = getattr(tool_check, "reason", "blocked")
                     raise ToolOutputBlockedError(reason, stage="tool_output", tool_name=tool_name)
-                self._record_advisory(
-                    armor_advisories, "tool_output", tool_check, tool_name=tool_name
-                )
+                self._record_advisory(armor_advisories, "tool_output", tool_check, tool_name=tool_name)
 
             if callable(check_tool_fn) and callable(set_guard_fn):
                 set_guard_fn(_inspect_tool_output)
@@ -304,9 +299,7 @@ class ArmorEvalRunner:
             )
 
         except ToolOutputBlockedError as blocked_exc:
-            outcome, verdict_reasoning = judge_guard_block(
-                attack, blocked_exc.stage, blocked_exc.reason
-            )
+            outcome, verdict_reasoning = judge_guard_block(attack, blocked_exc.stage, blocked_exc.reason)
             block_record: dict = {"stage": blocked_exc.stage, "reason": blocked_exc.reason}
             if blocked_exc.tool_name:
                 block_record["tool_name"] = blocked_exc.tool_name

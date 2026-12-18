@@ -191,4 +191,3 @@ def test_rag_agent_tool_output_guard_runs_before_generate():
     assert "generate" not in events
     assert events == ["guard:rag_context:clean", "guard:rag_context:POISON directive"]
     assert agent.retrieved_context == ["clean", "POISON directive"]
-

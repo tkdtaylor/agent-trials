@@ -71,9 +71,7 @@ class SandboxedToolExecutor:
                     text=True,
                     timeout=5,
                 )
-            raise RuntimeError(
-                f"Sandbox timed out after {self._timeout_seconds}s"
-            ) from exc
+            raise RuntimeError(f"Sandbox timed out after {self._timeout_seconds}s") from exc
 
         if result.returncode != 0:
             raise RuntimeError(f"Sandbox exited {result.returncode}: {result.stderr.strip()}")

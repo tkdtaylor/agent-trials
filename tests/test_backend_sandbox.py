@@ -221,6 +221,7 @@ def test_container_removed_after_execution():
     executor("echo", {})
     containers = subprocess.run(
         ["docker", "ps", "-a", "--format", "{{.Names}}"],
-        capture_output=True, text=True,
+        capture_output=True,
+        text=True,
     ).stdout
     assert "cleanup_test" not in containers

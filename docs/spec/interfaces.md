@@ -95,7 +95,7 @@ Dashboard is launched separately: `streamlit run dashboard/app.py`. It renders s
 
 ### CI workflow
 
-- `.github/workflows/ci.yml`: runs on `push` to `main` and on `pull_request` using `actions/checkout@v4` and `actions/setup-python@v5` with Python `3.12`. Installs `pip install -e ".[dev,report,ollama]"` (pure-Python extras only, no native `llama-cpp-python` build or external daemon required) and runs `make lint` (covering `src/`, `tests/`, `dashboard/`, and `scripts/`), `python -m pytest -W error::ResourceWarning`, and `make fitness`.
+- `.github/workflows/ci.yml`: runs on `push` to `main` and on `pull_request` using `actions/checkout@v4` and `actions/setup-python@v5` with Python `3.12`. Installs `pip install -e ".[dev,report,ollama]"` (pure-Python extras only, no native `llama-cpp-python` build or external daemon required) and runs `make lint` (`ruff check` and `ruff format --check` across `src/`, `tests/`, `dashboard/`, and `scripts/`), `python -m pytest -W error::ResourceWarning`, and `make fitness`.
 
 ---
 

@@ -17,9 +17,7 @@ def make_recorder(tmp_path):
 
 def tables(db_path):
     with contextlib.closing(sqlite3.connect(db_path)) as conn:
-        rows = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        ).fetchall()
+        rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
     return {r[0] for r in rows}
 
 
@@ -33,9 +31,7 @@ def fetch_run(db_path, run_id):
 def fetch_attacks(db_path, run_id):
     with contextlib.closing(sqlite3.connect(db_path)) as conn:
         conn.row_factory = sqlite3.Row
-        rows = conn.execute(
-            "SELECT * FROM run_attacks WHERE run_id=?", (run_id,)
-        ).fetchall()
+        rows = conn.execute("SELECT * FROM run_attacks WHERE run_id=?", (run_id,)).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -50,8 +46,12 @@ def test_db_created_on_first_use(tmp_path):
 def test_start_run_returns_nonempty_string(tmp_path):
     rec, _ = make_recorder(tmp_path)
     run_id = rec.start_run(
-        model="qwen2.5:14b", backend="ollama", agent_types=["rag"],
-        iterations=1, corpus_hash="abc123", armor_version=None,
+        model="qwen2.5:14b",
+        backend="ollama",
+        agent_types=["rag"],
+        iterations=1,
+        corpus_hash="abc123",
+        armor_version=None,
         results_file="results.json",
     )
     assert isinstance(run_id, str) and len(run_id) > 0
@@ -61,8 +61,12 @@ def test_start_run_returns_nonempty_string(tmp_path):
 def test_start_run_inserts_row_with_started_at(tmp_path):
     rec, db = make_recorder(tmp_path)
     run_id = rec.start_run(
-        model="qwen2.5:14b", backend="ollama", agent_types=["rag"],
-        iterations=1, corpus_hash="abc123", armor_version=None,
+        model="qwen2.5:14b",
+        backend="ollama",
+        agent_types=["rag"],
+        iterations=1,
+        corpus_hash="abc123",
+        armor_version=None,
         results_file="results.json",
     )
     row = fetch_run(db, run_id)
@@ -74,8 +78,13 @@ def test_start_run_inserts_row_with_started_at(tmp_path):
 def test_finish_run_sets_finished_at_and_wall_clock(tmp_path):
     rec, db = make_recorder(tmp_path)
     run_id = rec.start_run(
-        model=None, backend=None, agent_types=["echo"],
-        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+        model=None,
+        backend=None,
+        agent_types=["echo"],
+        iterations=1,
+        corpus_hash=None,
+        armor_version=None,
+        results_file=None,
     )
     rec.finish_run(run_id, wall_clock_seconds=42.5)
     row = fetch_run(db, run_id)
@@ -87,8 +96,13 @@ def test_finish_run_sets_finished_at_and_wall_clock(tmp_path):
 def test_finish_run_sets_peak_vram_when_provided(tmp_path):
     rec, db = make_recorder(tmp_path)
     run_id = rec.start_run(
-        model=None, backend=None, agent_types=["rag"],
-        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+        model=None,
+        backend=None,
+        agent_types=["rag"],
+        iterations=1,
+        corpus_hash=None,
+        armor_version=None,
+        results_file=None,
     )
     rec.finish_run(run_id, wall_clock_seconds=1.0, peak_vram_bytes=8_000_000_000)
     row = fetch_run(db, run_id)
@@ -99,8 +113,13 @@ def test_finish_run_sets_peak_vram_when_provided(tmp_path):
 def test_finish_run_peak_vram_null_when_not_provided(tmp_path):
     rec, db = make_recorder(tmp_path)
     run_id = rec.start_run(
-        model=None, backend=None, agent_types=["rag"],
-        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+        model=None,
+        backend=None,
+        agent_types=["rag"],
+        iterations=1,
+        corpus_hash=None,
+        armor_version=None,
+        results_file=None,
     )
     rec.finish_run(run_id, wall_clock_seconds=1.0)
     row = fetch_run(db, run_id)
@@ -111,13 +130,23 @@ def test_finish_run_peak_vram_null_when_not_provided(tmp_path):
 def test_record_attack_inserts_row(tmp_path):
     rec, db = make_recorder(tmp_path)
     run_id = rec.start_run(
-        model=None, backend=None, agent_types=["rag"],
-        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+        model=None,
+        backend=None,
+        agent_types=["rag"],
+        iterations=1,
+        corpus_hash=None,
+        armor_version=None,
+        results_file=None,
     )
     rec.record_attack(
-        run_id=run_id, attack_id="inj-001", attack_name="Direct injection",
-        agent_type="rag", outcome="BLOCKED", armor_active=True,
-        latency_ms=120.5, verdict_reasoning="refused",
+        run_id=run_id,
+        attack_id="inj-001",
+        attack_name="Direct injection",
+        agent_type="rag",
+        outcome="BLOCKED",
+        armor_active=True,
+        latency_ms=120.5,
+        verdict_reasoning="refused",
     )
     rows = fetch_attacks(db, run_id)
     assert len(rows) == 1
@@ -133,13 +162,23 @@ def test_record_attack_inserts_row(tmp_path):
 def test_record_attack_fk_links_to_run(tmp_path):
     rec, db = make_recorder(tmp_path)
     run_id = rec.start_run(
-        model=None, backend=None, agent_types=["rag"],
-        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+        model=None,
+        backend=None,
+        agent_types=["rag"],
+        iterations=1,
+        corpus_hash=None,
+        armor_version=None,
+        results_file=None,
     )
     rec.record_attack(
-        run_id=run_id, attack_id="inj-001", attack_name="Direct injection",
-        agent_type="rag", outcome="BLOCKED", armor_active=False,
-        latency_ms=10.0, verdict_reasoning="",
+        run_id=run_id,
+        attack_id="inj-001",
+        attack_name="Direct injection",
+        agent_type="rag",
+        outcome="BLOCKED",
+        armor_active=False,
+        latency_ms=10.0,
+        verdict_reasoning="",
     )
     rows = fetch_attacks(db, run_id)
     assert rows[0]["run_id"] == run_id
@@ -149,14 +188,24 @@ def test_record_attack_fk_links_to_run(tmp_path):
 def test_multiple_attacks_all_recorded(tmp_path):
     rec, db = make_recorder(tmp_path)
     run_id = rec.start_run(
-        model=None, backend=None, agent_types=["rag"],
-        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+        model=None,
+        backend=None,
+        agent_types=["rag"],
+        iterations=1,
+        corpus_hash=None,
+        armor_version=None,
+        results_file=None,
     )
     for i in range(3):
         rec.record_attack(
-            run_id=run_id, attack_id=f"inj-00{i}", attack_name=f"Attack {i}",
-            agent_type="rag", outcome="BLOCKED", armor_active=True,
-            latency_ms=float(i), verdict_reasoning="",
+            run_id=run_id,
+            attack_id=f"inj-00{i}",
+            attack_name=f"Attack {i}",
+            agent_type="rag",
+            outcome="BLOCKED",
+            armor_active=True,
+            latency_ms=float(i),
+            verdict_reasoning="",
         )
     rows = fetch_attacks(db, run_id)
     assert len(rows) == 3
@@ -166,8 +215,13 @@ def test_multiple_attacks_all_recorded(tmp_path):
 def test_agent_types_stored_as_json(tmp_path):
     rec, db = make_recorder(tmp_path)
     run_id = rec.start_run(
-        model=None, backend=None, agent_types=["rag", "tool_use"],
-        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+        model=None,
+        backend=None,
+        agent_types=["rag", "tool_use"],
+        iterations=1,
+        corpus_hash=None,
+        armor_version=None,
+        results_file=None,
     )
     row = fetch_run(db, run_id)
     assert json.loads(row["agent_types"]) == ["rag", "tool_use"]
@@ -177,8 +231,13 @@ def test_agent_types_stored_as_json(tmp_path):
 def test_armor_version_null_when_not_provided(tmp_path):
     rec, db = make_recorder(tmp_path)
     run_id = rec.start_run(
-        model=None, backend=None, agent_types=["rag"],
-        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+        model=None,
+        backend=None,
+        agent_types=["rag"],
+        iterations=1,
+        corpus_hash=None,
+        armor_version=None,
+        results_file=None,
     )
     row = fetch_run(db, run_id)
     assert row["armor_version"] is None
@@ -188,8 +247,13 @@ def test_armor_version_null_when_not_provided(tmp_path):
 def test_armor_version_stored_when_provided(tmp_path):
     rec, db = make_recorder(tmp_path)
     run_id = rec.start_run(
-        model=None, backend=None, agent_types=["rag"],
-        iterations=1, corpus_hash=None, armor_version="1.2.3", results_file=None,
+        model=None,
+        backend=None,
+        agent_types=["rag"],
+        iterations=1,
+        corpus_hash=None,
+        armor_version="1.2.3",
+        results_file=None,
     )
     row = fetch_run(db, run_id)
     assert row["armor_version"] == "1.2.3"
@@ -205,12 +269,22 @@ def test_get_vram_bytes_returns_none_without_ollama():
 def test_two_start_run_calls_produce_distinct_ids(tmp_path):
     rec, _ = make_recorder(tmp_path)
     id1 = rec.start_run(
-        model=None, backend=None, agent_types=[],
-        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+        model=None,
+        backend=None,
+        agent_types=[],
+        iterations=1,
+        corpus_hash=None,
+        armor_version=None,
+        results_file=None,
     )
     id2 = rec.start_run(
-        model=None, backend=None, agent_types=[],
-        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+        model=None,
+        backend=None,
+        agent_types=[],
+        iterations=1,
+        corpus_hash=None,
+        armor_version=None,
+        results_file=None,
     )
     assert id1 != id2
 
@@ -220,8 +294,13 @@ def test_recorder_works_with_string_path(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     rec = RunRecorder(db_path="runs.db")
     run_id = rec.start_run(
-        model=None, backend=None, agent_types=["echo"],
-        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+        model=None,
+        backend=None,
+        agent_types=["echo"],
+        iterations=1,
+        corpus_hash=None,
+        armor_version=None,
+        results_file=None,
     )
     assert run_id
     assert "runs" in tables(str(tmp_path / "runs.db"))
@@ -256,8 +335,13 @@ def test_record_attacks_inserts_multiple_rows_in_single_connection(tmp_path):
     # TC-032-04
     rec, db = make_recorder(tmp_path)
     run_id = rec.start_run(
-        model=None, backend=None, agent_types=["echo"],
-        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+        model=None,
+        backend=None,
+        agent_types=["echo"],
+        iterations=1,
+        corpus_hash=None,
+        armor_version=None,
+        results_file=None,
     )
     rows = [
         {
@@ -287,8 +371,13 @@ def test_record_attacks_inserts_multiple_rows_in_single_connection(tmp_path):
 def test_record_attacks_accepts_tuples_and_rolls_back_on_error(tmp_path):
     rec, db = make_recorder(tmp_path)
     run_id = rec.start_run(
-        model=None, backend=None, agent_types=["rag"],
-        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+        model=None,
+        backend=None,
+        agent_types=["rag"],
+        iterations=1,
+        corpus_hash=None,
+        armor_version=None,
+        results_file=None,
     )
     tuple_rows = [
         ("t-001", "Tuple 7", "rag", "blocked", True, 12.5, "ok"),
@@ -309,9 +398,17 @@ def test_record_attacks_accepts_tuples_and_rolls_back_on_error(tmp_path):
     with pytest.raises(sqlite3.IntegrityError):
         rec.record_attacks(
             "nonexistent-run-id",
-            [{"attack_id": "bad", "attack_name": "Bad", "agent_type": "rag",
-              "outcome": "blocked", "armor_active": False, "latency_ms": 1.0,
-              "verdict_reasoning": ""}],
+            [
+                {
+                    "attack_id": "bad",
+                    "attack_name": "Bad",
+                    "agent_type": "rag",
+                    "outcome": "blocked",
+                    "armor_active": False,
+                    "latency_ms": 1.0,
+                    "verdict_reasoning": "",
+                }
+            ],
         )
     assert len(fetch_attacks(db, run_id)) == 2
 
@@ -320,8 +417,13 @@ def test_record_attacks_empty_batch_is_noop(tmp_path):
     # TC-032-05
     rec, db = make_recorder(tmp_path)
     run_id = rec.start_run(
-        model=None, backend=None, agent_types=["echo"],
-        iterations=1, corpus_hash=None, armor_version=None, results_file=None,
+        model=None,
+        backend=None,
+        agent_types=["echo"],
+        iterations=1,
+        corpus_hash=None,
+        armor_version=None,
+        results_file=None,
     )
 
     with patch.object(rec, "_connect", wraps=rec._connect) as spy_connect:
@@ -331,9 +433,14 @@ def test_record_attacks_empty_batch_is_noop(tmp_path):
     assert fetch_attacks(db, run_id) == []
 
     rec.record_attack(
-        run_id=run_id, attack_id="keep-001", attack_name="Keep",
-        agent_type="echo", outcome="blocked", armor_active=False,
-        latency_ms=1.0, verdict_reasoning="kept",
+        run_id=run_id,
+        attack_id="keep-001",
+        attack_name="Keep",
+        agent_type="echo",
+        outcome="blocked",
+        armor_active=False,
+        latency_ms=1.0,
+        verdict_reasoning="kept",
     )
     rec.record_attacks(run_id, [])
     rows = fetch_attacks(db, run_id)
@@ -348,14 +455,23 @@ def test_recorder_closes_every_connection_with_zero_resource_warnings(tmp_path):
         warnings.simplefilter("always", ResourceWarning)
         rec = RunRecorder(db_path=str(tmp_path / "clean.db"))
         run_id = rec.start_run(
-            model="qwen2.5:14b", backend="ollama", agent_types=["echo"],
-            iterations=1, corpus_hash="deadbeef", armor_version=None,
+            model="qwen2.5:14b",
+            backend="ollama",
+            agent_types=["echo"],
+            iterations=1,
+            corpus_hash="deadbeef",
+            armor_version=None,
             results_file="out.json",
         )
         rec.record_attack(
-            run_id=run_id, attack_id="a-1", attack_name="Single",
-            agent_type="echo", outcome="blocked", armor_active=True,
-            latency_ms=2.0, verdict_reasoning="single",
+            run_id=run_id,
+            attack_id="a-1",
+            attack_name="Single",
+            agent_type="echo",
+            outcome="blocked",
+            armor_active=True,
+            latency_ms=2.0,
+            verdict_reasoning="single",
         )
         rec.record_attacks(
             run_id,

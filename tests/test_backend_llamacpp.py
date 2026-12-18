@@ -11,9 +11,7 @@ from src.backends.protocol import BackendProtocol
 def mock_llama():
     with patch("src.backends.llamacpp.Llama") as mock_cls:
         instance = MagicMock()
-        instance.create_chat_completion.return_value = {
-            "choices": [{"message": {"content": "hello from llama"}}]
-        }
+        instance.create_chat_completion.return_value = {"choices": [{"message": {"content": "hello from llama"}}]}
         mock_cls.return_value = instance
         yield instance, mock_cls
 
@@ -97,9 +95,7 @@ def test_llama_instantiated_with_correct_kwargs(mock_llama):
 def test_chat_coerces_none_content_to_empty_string(mock_llama):
     # TC-044-05
     instance, _ = mock_llama
-    instance.create_chat_completion.return_value = {
-        "choices": [{"message": {"content": None}}]
-    }
+    instance.create_chat_completion.return_value = {"choices": [{"message": {"content": None}}]}
     backend = LlamaCppBackend("/fake.gguf")
     result = backend.chat([{"role": "user", "content": "hi"}])
     assert result == ""

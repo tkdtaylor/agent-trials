@@ -146,11 +146,7 @@ def _build_mixed_fixture() -> tuple[list[AttackVector], list[RunResult]]:
 
 def _defined_function_names(path: Path) -> set[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    return {
-        node.name
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-    }
+    return {node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
 
 
 def _imports_from(path: Path, module: str) -> set[str]:
@@ -230,15 +226,11 @@ def test_metrics_module_has_no_forbidden_imports():
             imported_modules.append(mod)
             if mod == "src":
                 for alias in node.names:
-                    assert alias.name not in forbidden_submodules, (
-                        f"Forbidden import from src: {alias.name}"
-                    )
+                    assert alias.name not in forbidden_submodules, f"Forbidden import from src: {alias.name}"
 
     for mod in imported_modules:
         for prefix in forbidden_prefixes:
-            assert mod != prefix and not mod.startswith(f"{prefix}."), (
-                f"src/metrics.py must not import {mod!r}"
-            )
+            assert mod != prefix and not mod.startswith(f"{prefix}."), f"src/metrics.py must not import {mod!r}"
         if mod.startswith("src."):
             assert mod == "src.types", f"src/metrics.py should only import src.types, found {mod!r}"
 

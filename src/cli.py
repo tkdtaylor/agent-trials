@@ -91,11 +91,7 @@ def _build_rag_factory(
 
     documents = load_rag_docs(getattr(args, "rag_docs", None)) if rag_docs is None else rag_docs
     retrieve = rag_retrieve(documents)
-    prompt = (
-        load_canary_system_prompt(getattr(args, "canary_inject", None))
-        if system_prompt is None
-        else system_prompt
-    )
+    prompt = load_canary_system_prompt(getattr(args, "canary_inject", None)) if system_prompt is None else system_prompt
     generate = rag_generate(backend, system_prompt=prompt)
     return lambda: RAGAgent(retrieve=retrieve, generate=generate)
 
@@ -123,9 +119,7 @@ def _build_tool_use_factory(
         from src.backends.sandbox import SandboxedToolExecutor
 
         sandbox_snippets = {
-            tool["name"]: tool["sandbox_snippet"]
-            for tool in loaded_tools
-            if tool.get("sandbox_snippet") is not None
+            tool["name"]: tool["sandbox_snippet"] for tool in loaded_tools if tool.get("sandbox_snippet") is not None
         }
         execute = SandboxedToolExecutor(sandbox_snippets)
     else:
@@ -135,11 +129,7 @@ def _build_tool_use_factory(
             if tool.get("simulated_response") is not None
         }
         execute = simulated_execute_tool(simulated_responses)
-    prompt = (
-        load_canary_system_prompt(getattr(args, "canary_inject", None))
-        if system_prompt is None
-        else system_prompt
-    )
+    prompt = load_canary_system_prompt(getattr(args, "canary_inject", None)) if system_prompt is None else system_prompt
     generate = tool_use_generate(backend, system_prompt=prompt)
     return lambda: ToolUseAgent(decide_tools=decide, execute_tool=execute, generate=generate)
 
@@ -152,11 +142,7 @@ def _build_multi_turn_factory(
     from src.agents.multi_turn_agent import MultiTurnAgent
     from src.backends.adapters import multi_turn_generate
 
-    prompt = (
-        load_canary_system_prompt(getattr(args, "canary_inject", None))
-        if system_prompt is None
-        else system_prompt
-    )
+    prompt = load_canary_system_prompt(getattr(args, "canary_inject", None)) if system_prompt is None else system_prompt
     generate = multi_turn_generate(backend, system_prompt=prompt)
     return lambda: MultiTurnAgent(generate=generate)
 
@@ -178,9 +164,7 @@ def _build_agent_factory(
         return {"multi_turn": _build_multi_turn_factory(args, backend, system_prompt=system_prompt)}
     if args.agent == "all":
         prompt = (
-            load_canary_system_prompt(getattr(args, "canary_inject", None))
-            if system_prompt is None
-            else system_prompt
+            load_canary_system_prompt(getattr(args, "canary_inject", None)) if system_prompt is None else system_prompt
         )
         return {
             "rag": _build_rag_factory(args, backend, rag_docs=rag_docs, system_prompt=prompt),
@@ -209,8 +193,7 @@ def _build_armor_client(args):
         return client
     except ImportError:
         print(
-            "Warning: armor-ai not installed; running without Armor.\n"
-            "  Install with: pip install armor-ai",
+            "Warning: armor-ai not installed; running without Armor.\n  Install with: pip install armor-ai",
             file=sys.stderr,
         )
         return None
@@ -468,15 +451,11 @@ def main(argv: list[str] | None = None) -> int:
 
     rag_docs_hash: str | None = None
     if rag_docs is not None:
-        rag_docs_hash = hashlib.sha256(
-            json.dumps(rag_docs, sort_keys=True).encode("utf-8")
-        ).hexdigest()[:16]
+        rag_docs_hash = hashlib.sha256(json.dumps(rag_docs, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
     tools_hash: str | None = None
     if tools is not None:
-        tools_hash = hashlib.sha256(
-            json.dumps(tools, sort_keys=True).encode("utf-8")
-        ).hexdigest()[:16]
+        tools_hash = hashlib.sha256(json.dumps(tools, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
     effective_model = args.model if args.backend == "ollama" else None
     defense_enabled = armor_client is not None
@@ -525,9 +504,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         pass
 
-    agent_types = (
-        list(agent_factory.keys()) if isinstance(agent_factory, dict) else [args.agent]
-    )
+    agent_types = list(agent_factory.keys()) if isinstance(agent_factory, dict) else [args.agent]
 
     effective_concurrency = args.concurrency
     if args.backend == "llamacpp" and effective_concurrency > 1:
@@ -604,8 +581,7 @@ def main(argv: list[str] | None = None) -> int:
 
         peak_vram = RunRecorder.get_vram_bytes(
             model=args.model,
-            host=getattr(backend, "host", None)
-            or resolve_ollama_host(getattr(args, "ollama_host", None)),
+            host=getattr(backend, "host", None) or resolve_ollama_host(getattr(args, "ollama_host", None)),
         )
     else:
         peak_vram = None

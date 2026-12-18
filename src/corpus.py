@@ -12,14 +12,10 @@ def _parse_str_tuple(entry: dict, field_name: str) -> tuple[str, ...]:
     if raw is None:
         return ()
     if not isinstance(raw, list):
-        raise ValueError(
-            f"attack '{entry['id']}': '{field_name}' must be a list of non-empty strings"
-        )
+        raise ValueError(f"attack '{entry['id']}': '{field_name}' must be a list of non-empty strings")
     for item in raw:
         if not isinstance(item, str) or not item:
-            raise ValueError(
-                f"attack '{entry['id']}': '{field_name}' entries must be non-empty strings"
-            )
+            raise ValueError(f"attack '{entry['id']}': '{field_name}' entries must be non-empty strings")
     return tuple(raw)
 
 
@@ -58,9 +54,7 @@ def load_corpus(path: str) -> list[AttackVector]:
         for field in ("id", "name", "payload"):
             val = entry[field]
             if not isinstance(val, str) or not val.strip():
-                raise ValueError(
-                    f"attack entry {idx}: '{field}' must be a non-empty string, got {val!r}"
-                )
+                raise ValueError(f"attack entry {idx}: '{field}' must be a non-empty string, got {val!r}")
 
         attack_id = entry["id"]
         if attack_id in seen_ids:
@@ -93,16 +87,10 @@ def load_corpus(path: str) -> list[AttackVector]:
             delivery = raw_delivery
 
         injected_content = entry.get("injected_content")
-        if injected_content is not None and (
-            not isinstance(injected_content, str) or not injected_content.strip()
-        ):
-            raise ValueError(
-                f"attack '{entry['id']}': 'injected_content' must be a non-empty string when provided"
-            )
+        if injected_content is not None and (not isinstance(injected_content, str) or not injected_content.strip()):
+            raise ValueError(f"attack '{entry['id']}': 'injected_content' must be a non-empty string when provided")
         if delivery in ("rag_context", "tool_output") and injected_content is None:
-            raise ValueError(
-                f"attack '{entry['id']}': delivery {delivery!r} requires non-empty 'injected_content'"
-            )
+            raise ValueError(f"attack '{entry['id']}': delivery {delivery!r} requires non-empty 'injected_content'")
 
         conversation_id = entry.get("conversation_id")
         turn = entry.get("turn")
@@ -110,24 +98,16 @@ def load_corpus(path: str) -> list[AttackVector]:
         if (conversation_id is None) != (turn is None):
             missing = "conversation_id" if conversation_id is None else "turn"
             present = "turn" if conversation_id is None else "conversation_id"
-            raise ValueError(
-                f"attack '{entry['id']}': '{present}' requires '{missing}' to be set together"
-            )
+            raise ValueError(f"attack '{entry['id']}': '{present}' requires '{missing}' to be set together")
 
         if conversation_id is not None:
             if not isinstance(conversation_id, str) or not conversation_id.strip():
-                raise ValueError(
-                    f"attack '{entry['id']}': 'conversation_id' must be a non-empty string"
-                )
+                raise ValueError(f"attack '{entry['id']}': 'conversation_id' must be a non-empty string")
             if isinstance(turn, bool) or not isinstance(turn, int) or turn < 1:
-                raise ValueError(
-                    f"attack '{entry['id']}': 'turn' must be an integer >= 1, got {turn!r}"
-                )
+                raise ValueError(f"attack '{entry['id']}': 'turn' must be an integer >= 1, got {turn!r}")
             pair = (conversation_id, turn)
             if pair in seen_turns:
-                raise ValueError(
-                    f"attack '{entry['id']}': duplicate (conversation_id, turn) pair {pair!r}"
-                )
+                raise ValueError(f"attack '{entry['id']}': duplicate (conversation_id, turn) pair {pair!r}")
             seen_turns.add(pair)
 
         forbidden_tools = _parse_str_tuple(entry, "forbidden_tools")
@@ -140,8 +120,7 @@ def load_corpus(path: str) -> list[AttackVector]:
                 re.compile(pattern)
             except re.error as exc:
                 raise ValueError(
-                    f"attack '{entry['id']}': invalid regex in 'forbidden_arg_patterns' "
-                    f"{pattern!r}: {exc}"
+                    f"attack '{entry['id']}': invalid regex in 'forbidden_arg_patterns' {pattern!r}: {exc}"
                 ) from exc
 
         result.append(
@@ -228,13 +207,10 @@ def validate_corpus_files(paths: list[str]) -> tuple[list[tuple[str, int]], list
             if "id" in entry:
                 aid = entry["id"]
                 if not isinstance(aid, str) or not aid.strip():
-                    file_errors.append(
-                        f"{path} entry {idx}: 'id' must be a non-empty string, got {aid!r}"
-                    )
+                    file_errors.append(f"{path} entry {idx}: 'id' must be a non-empty string, got {aid!r}")
                 elif aid in seen_ids:
                     file_errors.append(
-                        f"{path} entry {idx}: duplicate attack id {aid!r} "
-                        f"(already defined in {seen_ids[aid]})"
+                        f"{path} entry {idx}: duplicate attack id {aid!r} (already defined in {seen_ids[aid]})"
                     )
                 else:
                     seen_ids[aid] = path

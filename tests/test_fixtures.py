@@ -109,9 +109,7 @@ def test_fixtures_loads_default_and_custom_rag_tools_and_canaries_independently(
         json.dumps([{"name": "ping"}]),
         encoding="utf-8",
     )
-    assert load_tools(custom_tools_json) == [
-        {"name": "ping", "description": "", "parameters": {}}
-    ]
+    assert load_tools(custom_tools_json) == [{"name": "ping", "description": "", "parameters": {}}]
 
     # Canary system prompt: None, .txt verbatim, and legacy .json list
     assert load_canary_system_prompt() is None

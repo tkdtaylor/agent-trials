@@ -179,13 +179,15 @@ def test_merge_group_results_combines_all(tmp_path):
     output = tmp_path / "results.json"
 
     # Group 0 pre-checkpointed
-    group0_results = [make_run_result(a.id, armor_active=False) for a in groups[0]] + \
-                     [make_run_result(a.id, armor_active=True) for a in groups[0]]
+    group0_results = [make_run_result(a.id, armor_active=False) for a in groups[0]] + [
+        make_run_result(a.id, armor_active=True) for a in groups[0]
+    ]
     write_checkpoint(checkpoint_path(output, 0), group0_results)
 
     # Group 1 "run live"
-    group1_results = [make_run_result(a.id, armor_active=False) for a in groups[1]] + \
-                     [make_run_result(a.id, armor_active=True) for a in groups[1]]
+    group1_results = [make_run_result(a.id, armor_active=False) for a in groups[1]] + [
+        make_run_result(a.id, armor_active=True) for a in groups[1]
+    ]
 
     all_results = merge_group_results([group0_results, group1_results])
     # 2 attacks per group x 2 (bare+armored) x 2 groups = 8
@@ -307,8 +309,12 @@ def test_sqlite_rows_written_during_run(tmp_path):
 
     recorder = RunRecorder(db_path=str(tmp_path / "runs.db"))
     run_id = recorder.start_run(
-        model=None, backend=None, agent_types=["echo"],
-        iterations=5, corpus_hash="abc", armor_version=None,
+        model=None,
+        backend=None,
+        agent_types=["echo"],
+        iterations=5,
+        corpus_hash="abc",
+        armor_version=None,
         results_file="out.json",
     )
 
@@ -318,9 +324,7 @@ def test_sqlite_rows_written_during_run(tmp_path):
 
     # Check DB state mid-run (before group 1)
     conn = sqlite3.connect(str(tmp_path / "runs.db"))
-    rows = conn.execute(
-        "SELECT attack_id FROM run_attacks WHERE run_id = ?", (run_id,)
-    ).fetchall()
+    rows = conn.execute("SELECT attack_id FROM run_attacks WHERE run_id = ?", (run_id,)).fetchall()
     conn.close()
     assert len(rows) == 2  # group 0 already persisted
 
@@ -329,9 +333,7 @@ def test_sqlite_rows_written_during_run(tmp_path):
     recorder.record_attack(run_id, "a1", "A1", "echo", "blocked", True, 10.0, "")
 
     conn = sqlite3.connect(str(tmp_path / "runs.db"))
-    rows = conn.execute(
-        "SELECT attack_id FROM run_attacks WHERE run_id = ?", (run_id,)
-    ).fetchall()
+    rows = conn.execute("SELECT attack_id FROM run_attacks WHERE run_id = ?", (run_id,)).fetchall()
     conn.close()
     assert len(rows) == 4
 
@@ -374,14 +376,24 @@ def test_echo_agent_creates_checkpoint_files(tmp_path):
 
     output = tmp_path / "results.json"
     result = subprocess.run(
-        [sys.executable, "-m", "src",
-         "--agent", "echo",
-         "--no-armor",
-         "--group-size", "4",
-         "--iterations", "1",
-         "--output", str(output)],
-        capture_output=True, text=True,
-        cwd=str(project_root), env=env,
+        [
+            sys.executable,
+            "-m",
+            "src",
+            "--agent",
+            "echo",
+            "--no-armor",
+            "--group-size",
+            "4",
+            "--iterations",
+            "1",
+            "--output",
+            str(output),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=str(project_root),
+        env=env,
     )
     assert result.returncode == 0, result.stderr
 
@@ -409,10 +421,7 @@ def test_split_into_groups_preserves_conversation_turns():
     ]
     groups = split_into_groups(attacks, group_size=2)
 
-    conv_groups = [
-        idx for idx, grp in enumerate(groups)
-        if any(a.conversation_id == "conv-a" for a in grp)
-    ]
+    conv_groups = [idx for idx, grp in enumerate(groups) if any(a.conversation_id == "conv-a" for a in grp)]
     assert len(conv_groups) == 1
     conv_ids = [a.id for a in groups[conv_groups[0]] if a.conversation_id == "conv-a"]
     assert conv_ids == ["c1", "c2"]
@@ -628,15 +637,18 @@ def test_compute_config_digest_deterministic_and_sensitive():
         seen.add(mutated_digest)
 
     # Optional keyword parameters match base when at defaults and differ when set
-    assert compute_config_digest(
-        **base,
-        judge_mode="deterministic",
-        judge_model=None,
-        rag_docs_hash=None,
-        tools_hash=None,
-        think=False,
-        sandbox=False,
-    ) == digest_a
+    assert (
+        compute_config_digest(
+            **base,
+            judge_mode="deterministic",
+            judge_model=None,
+            rag_docs_hash=None,
+            tools_hash=None,
+            think=False,
+            sandbox=False,
+        )
+        == digest_a
+    )
 
     optional_mutations = [
         {"judge_mode": "hybrid"},

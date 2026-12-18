@@ -210,4 +210,3 @@ def test_armor_guard_invokes_optional_check_tool_output_and_raises_on_block():
     with pytest.raises(ToolOutputBlockedError) as fb_exc:
         ArmorGuard(FallbackAgent(), guard=BlockingToolGuard()).process("fetch")
     assert fb_exc.value.tool_name == "http_get"
-

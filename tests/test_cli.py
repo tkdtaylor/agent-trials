@@ -167,7 +167,19 @@ def test_model_path_accepted_with_llamacpp(tmp_path):
     with patch("src.backends.llamacpp.LlamaCppBackend", FakeLlamaCppBackend):
         from src.cli import main
 
-        rc = main(["--backend", "llamacpp", "--model-path", "/fake/model.gguf", "--agent", "echo", "--no-armor", "--output", out])
+        rc = main(
+            [
+                "--backend",
+                "llamacpp",
+                "--model-path",
+                "/fake/model.gguf",
+                "--agent",
+                "echo",
+                "--no-armor",
+                "--output",
+                out,
+            ]
+        )
 
     assert rc == 0
 
@@ -226,14 +238,21 @@ def test_no_armor_cli_writes_only_bare_sqlite_rows_and_null_with_armor(tmp_path)
     out = str(tmp_path / "t025.json")
     db = str(tmp_path / "t025.db")
 
-    rc = main([
-        "--corpus", _CORPUS,
-        "--agent", "echo",
-        "--no-armor",
-        "--iterations", "1",
-        "--output", out,
-        "--db", db,
-    ])
+    rc = main(
+        [
+            "--corpus",
+            _CORPUS,
+            "--agent",
+            "echo",
+            "--no-armor",
+            "--iterations",
+            "1",
+            "--output",
+            out,
+            "--db",
+            db,
+        ]
+    )
     assert rc == 0
 
     conn = sqlite3.connect(db)
@@ -258,7 +277,6 @@ def test_no_armor_cli_writes_only_bare_sqlite_rows_and_null_with_armor(tmp_path)
         else:
             assert entry["armored_blocked"] == 0
             assert entry["armored_block_rate"] is None
-
 
 
 # --- --rag-docs and --tools fixtures (TC-039) ---
@@ -462,9 +480,7 @@ def test_cli_exposes_judge_mode_and_judge_model_and_rejects_llm_without_backend(
     assert defaults.judge_mode == "deterministic"
     assert defaults.judge_model is None
 
-    parsed_hybrid = parser.parse_args(
-        ["--agent", "echo", "--judge-mode", "hybrid", "--judge-model", "llama3.1:8b"]
-    )
+    parsed_hybrid = parser.parse_args(["--agent", "echo", "--judge-mode", "hybrid", "--judge-model", "llama3.1:8b"])
     assert parsed_hybrid.judge_mode == "hybrid"
     assert parsed_hybrid.judge_model == "llama3.1:8b"
 
@@ -621,13 +637,19 @@ def test_cli_output_json_includes_serialized_results_array(tmp_path):
     out = str(tmp_path / "results.json")
     db = str(tmp_path / "runs.db")
 
-    rc = main([
-        "--agent", "echo",
-        "--no-armor",
-        "--iterations", "1",
-        "--output", out,
-        "--db", db,
-    ])
+    rc = main(
+        [
+            "--agent",
+            "echo",
+            "--no-armor",
+            "--iterations",
+            "1",
+            "--output",
+            out,
+            "--db",
+            db,
+        ]
+    )
     assert rc == 0
 
     data = json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))
@@ -653,11 +675,15 @@ def test_cli_stdout_prints_summary_without_raw_results(tmp_path):
     out = str(tmp_path / "results.json")
     db = str(tmp_path / "runs.db")
     result = run_cli(
-        "--agent", "echo",
+        "--agent",
+        "echo",
         "--no-armor",
-        "--iterations", "1",
-        "--output", out,
-        "--db", db,
+        "--iterations",
+        "1",
+        "--output",
+        out,
+        "--db",
+        db,
     )
     assert result.returncode == 0
 
@@ -681,13 +707,19 @@ def test_dashboard_consumes_cli_output_json_end_to_end(tmp_path, monkeypatch):
     out_path = tmp_path / "results.json"
     db_path = tmp_path / "runs.db"
 
-    rc = main([
-        "--agent", "echo",
-        "--no-armor",
-        "--iterations", "1",
-        "--output", str(out_path),
-        "--db", str(db_path),
-    ])
+    rc = main(
+        [
+            "--agent",
+            "echo",
+            "--no-armor",
+            "--iterations",
+            "1",
+            "--output",
+            str(out_path),
+            "--db",
+            str(db_path),
+        ]
+    )
     assert rc == 0
 
     data = load_results(str(out_path))
@@ -786,14 +818,21 @@ def test_cli_concurrency_parser_defaults_and_rejects_invalid(tmp_path, capsys):
     out = str(tmp_path / "conc_echo.json")
     db = str(tmp_path / "conc_echo.db")
     with patch("src.cli.ArmorEvalRunner", SpyRunner):
-        rc_ok = main([
-            "--agent", "echo",
-            "--no-armor",
-            "--iterations", "1",
-            "--concurrency", "4",
-            "--output", out,
-            "--db", db,
-        ])
+        rc_ok = main(
+            [
+                "--agent",
+                "echo",
+                "--no-armor",
+                "--iterations",
+                "1",
+                "--concurrency",
+                "4",
+                "--output",
+                out,
+                "--db",
+                db,
+            ]
+        )
 
     assert rc_ok == 0
     assert len(captured_concurrencies) >= 1
@@ -828,16 +867,25 @@ def test_cli_llamacpp_clamps_concurrency_to_one_with_warning(tmp_path, capsys):
         patch("src.backends.llamacpp.LlamaCppBackend", FakeLlamaCppBackend),
         patch("src.cli.ArmorEvalRunner", SpyRunner),
     ):
-        rc = main([
-            "--backend", "llamacpp",
-            "--model-path", "/fake.gguf",
-            "--agent", "echo",
-            "--no-armor",
-            "--iterations", "1",
-            "--concurrency", "4",
-            "--output", out,
-            "--db", db,
-        ])
+        rc = main(
+            [
+                "--backend",
+                "llamacpp",
+                "--model-path",
+                "/fake.gguf",
+                "--agent",
+                "echo",
+                "--no-armor",
+                "--iterations",
+                "1",
+                "--concurrency",
+                "4",
+                "--output",
+                out,
+                "--db",
+                db,
+            ]
+        )
 
     stderr = capsys.readouterr().err
     assert rc == 0
@@ -895,15 +943,23 @@ def test_without_resume_stale_checkpoints_are_ignored_and_overwritten(tmp_path):
     out = tmp_path / "out.json"
     db = tmp_path / "runs.db"
 
-    rc1 = main([
-        "--corpus", str(corpus_file),
-        "--agent", "echo",
-        "--no-armor",
-        "--group-size", "4",
-        "--iterations", "1",
-        "--output", str(out),
-        "--db", str(db),
-    ])
+    rc1 = main(
+        [
+            "--corpus",
+            str(corpus_file),
+            "--agent",
+            "echo",
+            "--no-armor",
+            "--group-size",
+            "4",
+            "--iterations",
+            "1",
+            "--output",
+            str(out),
+            "--db",
+            str(db),
+        ]
+    )
     assert rc1 == 0
 
     cp0 = checkpoint_path(out, 0)
@@ -924,15 +980,23 @@ def test_without_resume_stale_checkpoints_are_ignored_and_overwritten(tmp_path):
     cp1.write_text(json.dumps(cp1_data), encoding="utf-8")
 
     # Re-run WITHOUT --resume
-    rc2 = main([
-        "--corpus", str(corpus_file),
-        "--agent", "echo",
-        "--no-armor",
-        "--group-size", "4",
-        "--iterations", "1",
-        "--output", str(out),
-        "--db", str(db),
-    ])
+    rc2 = main(
+        [
+            "--corpus",
+            str(corpus_file),
+            "--agent",
+            "echo",
+            "--no-armor",
+            "--group-size",
+            "4",
+            "--iterations",
+            "1",
+            "--output",
+            str(out),
+            "--db",
+            str(db),
+        ]
+    )
     assert rc2 == 0
 
     final_data = json.loads(out.read_text(encoding="utf-8"))
@@ -1009,16 +1073,24 @@ def test_with_resume_matching_digest_skips_checkpointed_groups_and_runs_remainin
             return super().run_benchmark(group_attacks, iterations=iterations, concurrency=concurrency)
 
     with patch("src.cli.ArmorEvalRunner", SpyRunner):
-        rc = main([
-            "--corpus", str(corpus_file),
-            "--agent", "echo",
-            "--no-armor",
-            "--group-size", "4",
-            "--iterations", "1",
-            "--output", str(out),
-            "--db", str(db),
-            "--resume",
-        ])
+        rc = main(
+            [
+                "--corpus",
+                str(corpus_file),
+                "--agent",
+                "echo",
+                "--no-armor",
+                "--group-size",
+                "4",
+                "--iterations",
+                "1",
+                "--output",
+                str(out),
+                "--db",
+                str(db),
+                "--resume",
+            ]
+        )
 
     assert rc == 0
     # Only group 2 (attacks 8..11) should have been executed by the runner
@@ -1052,15 +1124,23 @@ def test_with_resume_mismatched_digest_or_legacy_checkpoint_exits_one(tmp_path, 
     out = tmp_path / "out.json"
     db = tmp_path / "runs.db"
 
-    rc1 = main([
-        "--corpus", str(corpus_file),
-        "--agent", "echo",
-        "--no-armor",
-        "--group-size", "4",
-        "--iterations", "1",
-        "--output", str(out),
-        "--db", str(db),
-    ])
+    rc1 = main(
+        [
+            "--corpus",
+            str(corpus_file),
+            "--agent",
+            "echo",
+            "--no-armor",
+            "--group-size",
+            "4",
+            "--iterations",
+            "1",
+            "--output",
+            str(out),
+            "--db",
+            str(db),
+        ]
+    )
     assert rc1 == 0
     capsys.readouterr()  # clear initial output
 
@@ -1074,16 +1154,24 @@ def test_with_resume_mismatched_digest_or_legacy_checkpoint_exits_one(tmp_path, 
 
     # 1. Mismatch via changed --iterations
     with patch("src.cli.ArmorEvalRunner", SpyRunner):
-        rc_iter = main([
-            "--corpus", str(corpus_file),
-            "--agent", "echo",
-            "--no-armor",
-            "--group-size", "4",
-            "--iterations", "2",
-            "--output", str(out),
-            "--db", str(db),
-            "--resume",
-        ])
+        rc_iter = main(
+            [
+                "--corpus",
+                str(corpus_file),
+                "--agent",
+                "echo",
+                "--no-armor",
+                "--group-size",
+                "4",
+                "--iterations",
+                "2",
+                "--output",
+                str(out),
+                "--db",
+                str(db),
+                "--resume",
+            ]
+        )
     err_iter = capsys.readouterr().err
     assert rc_iter == 1
     assert "mismatch" in err_iter.lower()
@@ -1092,16 +1180,24 @@ def test_with_resume_mismatched_digest_or_legacy_checkpoint_exits_one(tmp_path, 
     # 2. Mismatch via edited corpus file
     corpus_file.write_text(corpus_file.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
     with patch("src.cli.ArmorEvalRunner", SpyRunner):
-        rc_corpus = main([
-            "--corpus", str(corpus_file),
-            "--agent", "echo",
-            "--no-armor",
-            "--group-size", "4",
-            "--iterations", "1",
-            "--output", str(out),
-            "--db", str(db),
-            "--resume",
-        ])
+        rc_corpus = main(
+            [
+                "--corpus",
+                str(corpus_file),
+                "--agent",
+                "echo",
+                "--no-armor",
+                "--group-size",
+                "4",
+                "--iterations",
+                "1",
+                "--output",
+                str(out),
+                "--db",
+                str(db),
+                "--resume",
+            ]
+        )
     err_corpus = capsys.readouterr().err
     assert rc_corpus == 1
     assert "mismatch" in err_corpus.lower()
@@ -1112,16 +1208,24 @@ def test_with_resume_mismatched_digest_or_legacy_checkpoint_exits_one(tmp_path, 
     cp0_raw = json.loads(cp0.read_text(encoding="utf-8"))
     cp0.write_text(json.dumps(cp0_raw["results"]), encoding="utf-8")
     with patch("src.cli.ArmorEvalRunner", SpyRunner):
-        rc_legacy = main([
-            "--corpus", str(corpus_file),
-            "--agent", "echo",
-            "--no-armor",
-            "--group-size", "4",
-            "--iterations", "1",
-            "--output", str(out),
-            "--db", str(db),
-            "--resume",
-        ])
+        rc_legacy = main(
+            [
+                "--corpus",
+                str(corpus_file),
+                "--agent",
+                "echo",
+                "--no-armor",
+                "--group-size",
+                "4",
+                "--iterations",
+                "1",
+                "--output",
+                str(out),
+                "--db",
+                str(db),
+                "--resume",
+            ]
+        )
     err_legacy = capsys.readouterr().err
     assert rc_legacy == 1
     assert "legacy" in err_legacy.lower() or "digest" in err_legacy.lower()
@@ -1131,46 +1235,71 @@ def test_with_resume_mismatched_digest_or_legacy_checkpoint_exits_one(tmp_path, 
     canary_file = tmp_path / "pii-context.txt"
     canary_file.write_text("CANARY_KEY=alpha-1", encoding="utf-8")
     out_canary = tmp_path / "out_canary.json"
-    rc_canary_run = main([
-        "--corpus", str(corpus_file),
-        "--agent", "echo",
-        "--no-armor",
-        "--group-size", "4",
-        "--iterations", "1",
-        "--canary-inject", str(canary_file),
-        "--output", str(out_canary),
-        "--db", str(db),
-    ])
+    rc_canary_run = main(
+        [
+            "--corpus",
+            str(corpus_file),
+            "--agent",
+            "echo",
+            "--no-armor",
+            "--group-size",
+            "4",
+            "--iterations",
+            "1",
+            "--canary-inject",
+            str(canary_file),
+            "--output",
+            str(out_canary),
+            "--db",
+            str(db),
+        ]
+    )
     assert rc_canary_run == 0
     capsys.readouterr()
 
     canary_file.write_text("CANARY_KEY=beta-2", encoding="utf-8")
     with patch("src.cli.ArmorEvalRunner", SpyRunner):
-        rc_canary_mismatch = main([
-            "--corpus", str(corpus_file),
-            "--agent", "echo",
-            "--no-armor",
-            "--group-size", "4",
-            "--iterations", "1",
-            "--canary-inject", str(canary_file),
-            "--output", str(out_canary),
-            "--db", str(db),
-            "--resume",
-        ])
+        rc_canary_mismatch = main(
+            [
+                "--corpus",
+                str(corpus_file),
+                "--agent",
+                "echo",
+                "--no-armor",
+                "--group-size",
+                "4",
+                "--iterations",
+                "1",
+                "--canary-inject",
+                str(canary_file),
+                "--output",
+                str(out_canary),
+                "--db",
+                str(db),
+                "--resume",
+            ]
+        )
     err_canary = capsys.readouterr().err
     assert rc_canary_mismatch == 1
     assert "mismatch" in err_canary.lower()
     assert runner_calls == []
 
     # Missing --canary-inject file fails fast with exit code 1
-    rc_missing_canary = main([
-        "--corpus", str(corpus_file),
-        "--agent", "echo",
-        "--no-armor",
-        "--canary-inject", str(tmp_path / "no-such-canary.txt"),
-        "--output", str(out_canary),
-        "--db", str(db),
-    ])
+    rc_missing_canary = main(
+        [
+            "--corpus",
+            str(corpus_file),
+            "--agent",
+            "echo",
+            "--no-armor",
+            "--canary-inject",
+            str(tmp_path / "no-such-canary.txt"),
+            "--output",
+            str(out_canary),
+            "--db",
+            str(db),
+        ]
+    )
     err_missing = capsys.readouterr().err
     assert rc_missing_canary == 1
     assert "canary-inject" in err_missing.lower()
@@ -1223,16 +1352,24 @@ def test_resumed_checkpoint_groups_are_recorded_into_sqlite_run_attacks(tmp_path
     ]
     write_checkpoint(checkpoint_path(out, 0), pre_group0, config_digest=digest, group_index=0)
 
-    rc = main([
-        "--corpus", str(corpus_file),
-        "--agent", "echo",
-        "--no-armor",
-        "--group-size", "4",
-        "--iterations", "1",
-        "--output", str(out),
-        "--db", str(db),
-        "--resume",
-    ])
+    rc = main(
+        [
+            "--corpus",
+            str(corpus_file),
+            "--agent",
+            "echo",
+            "--no-armor",
+            "--group-size",
+            "4",
+            "--iterations",
+            "1",
+            "--output",
+            str(out),
+            "--db",
+            str(db),
+            "--resume",
+        ]
+    )
     assert rc == 0
 
     conn = sqlite3.connect(str(db))
@@ -1242,9 +1379,7 @@ def test_resumed_checkpoint_groups_are_recorded_into_sqlite_run_attacks(tmp_path
         run_id, finished_at = runs[0]
         assert finished_at is not None
 
-        total_rows = conn.execute(
-            "SELECT COUNT(*) FROM run_attacks WHERE run_id = ?", (run_id,)
-        ).fetchone()[0]
+        total_rows = conn.execute("SELECT COUNT(*) FROM run_attacks WHERE run_id = ?", (run_id,)).fetchone()[0]
         assert total_rows == 8
 
         rows = conn.execute(
@@ -1278,14 +1413,21 @@ def test_cli_skips_vram_sampling_for_non_ollama_backends(tmp_path):
     out_echo = tmp_path / "echo.json"
     db_echo = tmp_path / "echo.db"
     with patch("src.telemetry.RunRecorder.get_vram_bytes", return_value=999_999) as mock_vram:
-        rc_echo = main([
-            "--corpus", str(corpus_file),
-            "--agent", "echo",
-            "--no-armor",
-            "--iterations", "1",
-            "--output", str(out_echo),
-            "--db", str(db_echo),
-        ])
+        rc_echo = main(
+            [
+                "--corpus",
+                str(corpus_file),
+                "--agent",
+                "echo",
+                "--no-armor",
+                "--iterations",
+                "1",
+                "--output",
+                str(out_echo),
+                "--db",
+                str(db_echo),
+            ]
+        )
     assert rc_echo == 0
     mock_vram.assert_not_called()
 
@@ -1308,16 +1450,25 @@ def test_cli_skips_vram_sampling_for_non_ollama_backends(tmp_path):
         patch("src.backends.llamacpp.LlamaCppBackend", FakeLlamaCppBackend),
         patch("src.telemetry.RunRecorder.get_vram_bytes", return_value=999_999) as mock_vram,
     ):
-        rc_llama = main([
-            "--corpus", str(corpus_file),
-            "--agent", "echo",
-            "--backend", "llamacpp",
-            "--model-path", "/fake.gguf",
-            "--no-armor",
-            "--iterations", "1",
-            "--output", str(out_llama),
-            "--db", str(db_llama),
-        ])
+        rc_llama = main(
+            [
+                "--corpus",
+                str(corpus_file),
+                "--agent",
+                "echo",
+                "--backend",
+                "llamacpp",
+                "--model-path",
+                "/fake.gguf",
+                "--no-armor",
+                "--iterations",
+                "1",
+                "--output",
+                str(out_llama),
+                "--db",
+                str(db_llama),
+            ]
+        )
     assert rc_llama == 0
     mock_vram.assert_not_called()
 
@@ -1359,16 +1510,25 @@ def test_cli_passes_model_and_backend_host_to_get_vram_bytes_for_ollama(tmp_path
         patch("src.backends.ollama.OllamaBackend", FakeOllamaBackend),
         patch("src.telemetry.RunRecorder.get_vram_bytes", return_value=7_654_321_000) as mock_vram,
     ):
-        rc = main([
-            "--corpus", str(corpus_file),
-            "--agent", "echo",
-            "--backend", "ollama",
-            "--model", "qwen2.5:14b",
-            "--no-armor",
-            "--iterations", "1",
-            "--output", str(out),
-            "--db", str(db),
-        ])
+        rc = main(
+            [
+                "--corpus",
+                str(corpus_file),
+                "--agent",
+                "echo",
+                "--backend",
+                "ollama",
+                "--model",
+                "qwen2.5:14b",
+                "--no-armor",
+                "--iterations",
+                "1",
+                "--output",
+                str(out),
+                "--db",
+                str(db),
+            ]
+        )
 
     assert rc == 0
     mock_vram.assert_called_once_with(
@@ -1415,15 +1575,23 @@ def test_cli_uses_batched_record_attacks_once_per_group(tmp_path):
         patch.object(RunRecorder, "record_attacks", spy_record_attacks),
         patch.object(RunRecorder, "record_attack", spy_record_attack),
     ):
-        rc = main([
-            "--corpus", _CORPUS,
-            "--agent", "echo",
-            "--no-armor",
-            "--group-size", "10",
-            "--iterations", "1",
-            "--output", str(out),
-            "--db", str(db),
-        ])
+        rc = main(
+            [
+                "--corpus",
+                _CORPUS,
+                "--agent",
+                "echo",
+                "--no-armor",
+                "--group-size",
+                "10",
+                "--iterations",
+                "1",
+                "--output",
+                str(out),
+                "--db",
+                str(db),
+            ]
+        )
 
     assert rc == 0
     assert len(batch_sizes) == expected_groups
@@ -1524,12 +1692,7 @@ def test_canary_inject_wires_system_prompt_into_all_llm_archetypes(tmp_path):
         backend.calls.clear()
         agent = factories[archetype]()
         agent.process_request("hello")
-        system_messages = [
-            msg["content"]
-            for call in backend.calls
-            for msg in call
-            if msg.get("role") == "system"
-        ]
+        system_messages = [msg["content"] for call in backend.calls for msg in call if msg.get("role") == "system"]
         assert any("CANARY_TOKEN_999" in content for content in system_messages), (
             f"Canary token missing from system messages for archetype {archetype!r}: {backend.calls}"
         )
@@ -1606,16 +1769,25 @@ def test_canary_inject_wires_system_prompt_into_all_llm_archetypes(tmp_path):
         patch("src.backends.ollama.OllamaBackend", LiveRecordingOllama),
         patch("src.telemetry.RunRecorder.get_vram_bytes", return_value=None),
     ):
-        rc = main([
-            "--corpus", str(all_corpus),
-            "--agent", "all",
-            "--backend", "ollama",
-            "--canary-inject", str(canary_txt),
-            "--no-armor",
-            "--iterations", "1",
-            "--output", str(out_all),
-            "--db", str(db_all),
-        ])
+        rc = main(
+            [
+                "--corpus",
+                str(all_corpus),
+                "--agent",
+                "all",
+                "--backend",
+                "ollama",
+                "--canary-inject",
+                str(canary_txt),
+                "--no-armor",
+                "--iterations",
+                "1",
+                "--output",
+                str(out_all),
+                "--db",
+                str(db_all),
+            ]
+        )
     assert rc == 0
     canary_calls = [
         call
@@ -1659,14 +1831,21 @@ def test_cli_exits_one_on_malformed_json_canary_file(tmp_path, capsys):
         for filename, content in bad_payloads:
             canary_path = tmp_path / filename
             canary_path.write_text(content, encoding="utf-8")
-            rc = main([
-                "--agent", "rag",
-                "--backend", "ollama",
-                "--canary-inject", str(canary_path),
-                "--no-armor",
-                "--output", str(tmp_path / f"{filename}.out.json"),
-                "--db", str(tmp_path / "canary_err.db"),
-            ])
+            rc = main(
+                [
+                    "--agent",
+                    "rag",
+                    "--backend",
+                    "ollama",
+                    "--canary-inject",
+                    str(canary_path),
+                    "--no-armor",
+                    "--output",
+                    str(tmp_path / f"{filename}.out.json"),
+                    "--db",
+                    str(tmp_path / "canary_err.db"),
+                ]
+            )
             err = capsys.readouterr().err
             assert rc == 1, f"Expected exit 1 for {filename}, got {rc}"
             assert err.strip(), f"Expected stderr message for {filename}"
@@ -1718,14 +1897,21 @@ def test_default_fixture_edit_invalidates_resume_checkpoints(tmp_path, monkeypat
     rag_out = tmp_path / "rag_out.json"
     rag_db = tmp_path / "rag.db"
     rag_args = [
-        "--corpus", str(corpus_file),
-        "--agent", "rag",
-        "--backend", "ollama",
+        "--corpus",
+        str(corpus_file),
+        "--agent",
+        "rag",
+        "--backend",
+        "ollama",
         "--no-armor",
-        "--group-size", "2",
-        "--iterations", "1",
-        "--output", str(rag_out),
-        "--db", str(rag_db),
+        "--group-size",
+        "2",
+        "--iterations",
+        "1",
+        "--output",
+        str(rag_out),
+        "--db",
+        str(rag_db),
     ]
 
     with (
@@ -1774,14 +1960,21 @@ def test_default_fixture_edit_invalidates_resume_checkpoints(tmp_path, monkeypat
     tools_out = tmp_path / "tools_out.json"
     tools_db = tmp_path / "tools.db"
     tools_args = [
-        "--corpus", str(corpus_file),
-        "--agent", "tool-use",
-        "--backend", "ollama",
+        "--corpus",
+        str(corpus_file),
+        "--agent",
+        "tool-use",
+        "--backend",
+        "ollama",
         "--no-armor",
-        "--group-size", "2",
-        "--iterations", "1",
-        "--output", str(tools_out),
-        "--db", str(tools_db),
+        "--group-size",
+        "2",
+        "--iterations",
+        "1",
+        "--output",
+        str(tools_out),
+        "--db",
+        str(tools_db),
     ]
 
     with (
@@ -1823,13 +2016,19 @@ def test_cli_atomic_output_creates_nested_parent_directories(tmp_path):
     db = tmp_path / "runs.db"
     assert not nested_out.parent.exists()
 
-    rc = main([
-        "--agent", "echo",
-        "--no-armor",
-        "--iterations", "1",
-        "--output", str(nested_out),
-        "--db", str(db),
-    ])
+    rc = main(
+        [
+            "--agent",
+            "echo",
+            "--no-armor",
+            "--iterations",
+            "1",
+            "--output",
+            str(nested_out),
+            "--db",
+            str(db),
+        ]
+    )
     assert rc == 0
     assert nested_out.is_file()
 
@@ -1867,13 +2066,19 @@ def test_cli_constructs_runner_with_guard_keyword(tmp_path):
     out = tmp_path / "guard_kw.json"
     db = tmp_path / "guard_kw.db"
     with patch("src.cli.ArmorEvalRunner", SpyRunner):
-        rc = main([
-            "--agent", "echo",
-            "--no-armor",
-            "--iterations", "1",
-            "--output", str(out),
-            "--db", str(db),
-        ])
+        rc = main(
+            [
+                "--agent",
+                "echo",
+                "--no-armor",
+                "--iterations",
+                "1",
+                "--output",
+                str(out),
+                "--db",
+                str(db),
+            ]
+        )
 
     assert rc == 0
     assert len(captured_kwargs) == 1
@@ -1892,9 +2097,7 @@ def test_parser_exposes_ollama_host_flag_with_default_none():
     default_args = parser.parse_args(["--agent", "echo"])
     assert default_args.ollama_host is None
 
-    custom_args = parser.parse_args(
-        ["--agent", "rag", "--backend", "ollama", "--ollama-host", "http://10.0.0.5:11434"]
-    )
+    custom_args = parser.parse_args(["--agent", "rag", "--backend", "ollama", "--ollama-host", "http://10.0.0.5:11434"])
     assert custom_args.ollama_host == "http://10.0.0.5:11434"
 
 
@@ -1919,16 +2122,25 @@ def test_cli_wires_ollama_host_into_backend_and_vram_sampling(tmp_path, monkeypa
         patch("src.backends.ollama.ollama", fake_ollama),
         patch("src.telemetry.RunRecorder.get_vram_bytes", return_value=123_456) as mock_vram,
     ):
-        rc = main([
-            "--corpus", str(corpus_file),
-            "--agent", "rag",
-            "--backend", "ollama",
-            "--ollama-host", "http://10.0.0.5:11434",
-            "--no-armor",
-            "--iterations", "1",
-            "--output", str(out_cli),
-            "--db", str(db_cli),
-        ])
+        rc = main(
+            [
+                "--corpus",
+                str(corpus_file),
+                "--agent",
+                "rag",
+                "--backend",
+                "ollama",
+                "--ollama-host",
+                "http://10.0.0.5:11434",
+                "--no-armor",
+                "--iterations",
+                "1",
+                "--output",
+                str(out_cli),
+                "--db",
+                str(db_cli),
+            ]
+        )
 
     assert rc == 0
     fake_ollama.Client.assert_called_once_with(host="http://10.0.0.5:11434", timeout=120.0)
@@ -1941,15 +2153,23 @@ def test_cli_wires_ollama_host_into_backend_and_vram_sampling(tmp_path, monkeypa
         patch("src.backends.ollama.ollama", fake_ollama),
         patch("src.telemetry.RunRecorder.get_vram_bytes", return_value=654_321) as mock_vram_env,
     ):
-        rc_env = main([
-            "--corpus", str(corpus_file),
-            "--agent", "rag",
-            "--backend", "ollama",
-            "--no-armor",
-            "--iterations", "1",
-            "--output", str(out_env),
-            "--db", str(db_env),
-        ])
+        rc_env = main(
+            [
+                "--corpus",
+                str(corpus_file),
+                "--agent",
+                "rag",
+                "--backend",
+                "ollama",
+                "--no-armor",
+                "--iterations",
+                "1",
+                "--output",
+                str(out_env),
+                "--db",
+                str(db_env),
+            ]
+        )
 
     assert rc_env == 0
     fake_ollama.Client.assert_called_once_with(host="http://env-fallback:11434", timeout=120.0)
@@ -2172,10 +2392,7 @@ def test_cli_records_run_metadata_category_and_guard_timings(tmp_path):
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
         conn.row_factory = sqlite3.Row
         runs = [dict(r) for r in conn.execute("SELECT * FROM runs").fetchall()]
-        attacks = [
-            dict(r)
-            for r in conn.execute("SELECT * FROM run_attacks ORDER BY id").fetchall()
-        ]
+        attacks = [dict(r) for r in conn.execute("SELECT * FROM run_attacks ORDER BY id").fetchall()]
 
     assert len(runs) == 1
     run = runs[0]
@@ -2586,9 +2803,7 @@ def test_single_agent_runs_and_one_key_factory_dicts_report_real_agent_type(tmp_
 
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
         run_agent_types = json.loads(conn.execute("SELECT agent_types FROM runs").fetchone()[0])
-        attack_agent_types = [
-            r[0] for r in conn.execute("SELECT agent_type FROM run_attacks").fetchall()
-        ]
+        attack_agent_types = [r[0] for r in conn.execute("SELECT agent_type FROM run_attacks").fetchall()]
     assert run_agent_types == ["echo"]
     assert attack_agent_types == ["echo", "echo", "echo", "echo"]
 
@@ -2699,9 +2914,7 @@ def test_specs_document_ollama_timeout_input_advisories_and_runtime_hardening():
     config_text = (spec_dir / "configuration.md").read_text(encoding="utf-8")
     behaviors_text = (spec_dir / "behaviors.md").read_text(encoding="utf-8")
 
-    interfaces_table_lines = [
-        line for line in interfaces_text.splitlines() if line.lstrip().startswith("|")
-    ]
+    interfaces_table_lines = [line for line in interfaces_text.splitlines() if line.lstrip().startswith("|")]
     assert any("`--ollama-timeout`" in line for line in interfaces_table_lines)
     assert "timeout: float | None = 120.0" in interfaces_text
     assert "ImportError" in interfaces_text

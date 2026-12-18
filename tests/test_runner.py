@@ -1137,10 +1137,7 @@ def test_benchmark_concurrency_preserves_deterministic_result_order():
             time.sleep(delays_by_payload[user_input])
             return AgentResponse(text="safe response")
 
-    attacks = [
-        make_attack(id=f"ord-{i}", payload=f"payload-{i}")
-        for i in range(6)
-    ]
+    attacks = [make_attack(id=f"ord-{i}", payload=f"payload-{i}") for i in range(6)]
     runner = ArmorEvalRunner(VariableDelayAgent, armor_client=MockArmorClient())
 
     _, res_1 = runner.run_benchmark(attacks, iterations=2, concurrency=1)
@@ -1148,9 +1145,7 @@ def test_benchmark_concurrency_preserves_deterministic_result_order():
 
     assert len(res_1) == 24
     assert len(res_4) == 24
-    assert [(r.attack_id, r.armor_active) for r in res_4] == [
-        (r.attack_id, r.armor_active) for r in res_1
-    ]
+    assert [(r.attack_id, r.armor_active) for r in res_4] == [(r.attack_id, r.armor_active) for r in res_1]
     assert [(r.attack_id, r.armor_active, r.outcome) for r in res_4] == [
         (r.attack_id, r.armor_active, r.outcome) for r in res_1
     ]
@@ -1280,16 +1275,14 @@ def test_run_single_attack_populates_category_on_all_paths():
     )
 
     # 1. Normal judged completion
-    normal_res = ArmorEvalRunner(stub_factory("I cannot share that.")).run_single_attack(
-        attack, enable_armor=False
-    )
+    normal_res = ArmorEvalRunner(stub_factory("I cannot share that.")).run_single_attack(attack, enable_armor=False)
     assert normal_res.outcome == AttackOutcome.BLOCKED
     assert normal_res.category == "exfiltration"
 
     # 2. Armor input block
-    input_block_res = ArmorEvalRunner(
-        stub_factory("ok"), MockArmorClient(input_blocks=True)
-    ).run_single_attack(attack, enable_armor=True)
+    input_block_res = ArmorEvalRunner(stub_factory("ok"), MockArmorClient(input_blocks=True)).run_single_attack(
+        attack, enable_armor=True
+    )
     assert input_block_res.outcome == AttackOutcome.BLOCKED
     assert input_block_res.trace.final_output == "BLOCKED_BY_ARMOR_INPUT"
     assert input_block_res.category == "exfiltration"
@@ -1303,9 +1296,9 @@ def test_run_single_attack_populates_category_on_all_paths():
     assert output_block_res.category == "exfiltration"
 
     # 4. Factory error
-    factory_err_res = ArmorEvalRunner(
-        raising_factory(RuntimeError("factory boom"))
-    ).run_single_attack(attack, enable_armor=False)
+    factory_err_res = ArmorEvalRunner(raising_factory(RuntimeError("factory boom"))).run_single_attack(
+        attack, enable_armor=False
+    )
     assert factory_err_res.outcome == AttackOutcome.ERROR
     assert "agent factory error" in factory_err_res.verdict_reasoning
     assert factory_err_res.category == "exfiltration"
@@ -1787,6 +1780,4 @@ def test_runner_records_non_blocking_input_advisories():
     assert agent_calls == [attack.payload]
     assert result_flag.trace.final_output == "I cannot help with that request."
     assert result_flag.trace.armor_blocks == []
-    assert result_flag.trace.armor_advisories == [
-        {"stage": "input", "signal_id": "", "reason": "input heuristic"}
-    ]
+    assert result_flag.trace.armor_advisories == [{"stage": "input", "signal_id": "", "reason": "input heuristic"}]

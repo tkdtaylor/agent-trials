@@ -1,4 +1,4 @@
-"""Tests for packaging, CI workflow, Makefile lint scope, and CLI entry point (tasks 035, 052)."""
+"""Tests for packaging, CI workflow, Makefile lint/format gates, and CLI entry point (tasks 035, 052, 058)."""
 
 import importlib
 import re
@@ -18,6 +18,7 @@ _MAKEFILE = _ROOT / "Makefile"
 _INTERFACES_SPEC = _ROOT / "docs" / "spec" / "interfaces.md"
 
 _UNUSED_PACKAGES = {"anthropic", "httpx"}
+_LINT_DIRS = ("src/", "tests/", "dashboard/", "scripts/")
 
 
 def _normalize_name(name: str) -> str:
@@ -38,6 +39,18 @@ def _active_requirement_lines(path: Path) -> list[str]:
         if stripped:
             lines.append(stripped)
     return lines
+
+
+def _makefile_recipe_lines(makefile_text: str, target: str) -> list[str]:
+    """Return tab-indented recipe lines for a Makefile target."""
+    match = re.search(
+        rf"^{re.escape(target)}:[^\n]*\n((?:\t[^\n]*(?:\n|$))+)",
+        makefile_text,
+        re.MULTILINE,
+    )
+    if match is None:
+        return []
+    return [line.lstrip("\t").strip() for line in match.group(1).splitlines() if line.strip()]
 
 
 def test_pyproject_defines_build_system_core_deps_and_optional_extras():
@@ -184,8 +197,7 @@ def test_ci_workflow_valid_yaml_and_runs_all_gates():
             continue
 
         has_checkout = any(
-            isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/checkout@v4")
-            for step in steps
+            isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/checkout@v4") for step in steps
         )
         has_python_312 = any(
             isinstance(step, dict)
@@ -193,12 +205,8 @@ def test_ci_workflow_valid_yaml_and_runs_all_gates():
             and str(step.get("with", {}).get("python-version")) == "3.12"
             for step in steps
         )
-        run_commands = [
-            str(step.get("run", "")) for step in steps if isinstance(step, dict) and "run" in step
-        ]
-        has_install = any(
-            "pip install -e" in cmd and ".[dev,report,ollama]" in cmd for cmd in run_commands
-        )
+        run_commands = [str(step.get("run", "")) for step in steps if isinstance(step, dict) and "run" in step]
+        has_install = any("pip install -e" in cmd and ".[dev,report,ollama]" in cmd for cmd in run_commands)
         has_lint = any("make lint" in cmd for cmd in run_commands)
         has_pytest = any("pytest -W error::ResourceWarning" in cmd for cmd in run_commands)
         has_fitness = any("make fitness" in cmd for cmd in run_commands)
@@ -218,22 +226,22 @@ def test_makefile_lint_and_format_include_scripts():
     # TC-052-02
     makefile_text = _MAKEFILE.read_text(encoding="utf-8")
 
-    lint_match = re.search(r"^lint:\s*\n\t([^\n]+)", makefile_text, re.MULTILINE)
-    assert lint_match is not None, "Makefile must define a 'lint' target"
-    lint_cmd = lint_match.group(1)
-    assert "ruff check" in lint_cmd, f"Makefile lint target must run ruff check: {lint_cmd}"
-    for target_dir in ("src/", "tests/", "dashboard/", "scripts/"):
-        assert target_dir in lint_cmd, (
-            f"Makefile lint target must include '{target_dir}': {lint_cmd}"
+    lint_lines = _makefile_recipe_lines(makefile_text, "lint")
+    assert lint_lines, "Makefile must define a 'lint' target"
+    check_lines = [line for line in lint_lines if "ruff check" in line]
+    assert check_lines, f"Makefile lint target must run ruff check: {lint_lines}"
+    for target_dir in _LINT_DIRS:
+        assert any(target_dir in line for line in check_lines), (
+            f"Makefile lint target must include '{target_dir}': {check_lines}"
         )
 
-    format_match = re.search(r"^format:\s*\n\t([^\n]+)", makefile_text, re.MULTILINE)
-    assert format_match is not None, "Makefile must define a 'format' target"
-    format_cmd = format_match.group(1)
-    assert "ruff format" in format_cmd, f"Makefile format target must run ruff format: {format_cmd}"
-    for target_dir in ("src/", "tests/", "dashboard/", "scripts/"):
-        assert target_dir in format_cmd, (
-            f"Makefile format target must include '{target_dir}': {format_cmd}"
+    format_lines = _makefile_recipe_lines(makefile_text, "format")
+    assert format_lines, "Makefile must define a 'format' target"
+    format_cmds = [line for line in format_lines if "ruff format" in line]
+    assert format_cmds, f"Makefile format target must run ruff format: {format_lines}"
+    for target_dir in _LINT_DIRS:
+        assert any(target_dir in line for line in format_cmds), (
+            f"Makefile format target must include '{target_dir}': {format_cmds}"
         )
 
     proc = subprocess.run(
@@ -244,12 +252,9 @@ def test_makefile_lint_and_format_include_scripts():
         check=False,
     )
     assert proc.returncode == 0, (
-        f"'make lint' failed with exit code {proc.returncode}:\n"
-        f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+        f"'make lint' failed with exit code {proc.returncode}:\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
     )
-    assert "scripts/" in proc.stdout, (
-        f"'make lint' output did not include 'scripts/':\n{proc.stdout}"
-    )
+    assert "scripts/" in proc.stdout, f"'make lint' output did not include 'scripts/':\n{proc.stdout}"
 
 
 def test_pyproject_declares_agent_trials_console_script():
@@ -276,9 +281,7 @@ def test_interfaces_spec_documents_agent_trials_entrypoint():
     assert cli_match is not None, "docs/spec/interfaces.md must contain a '### CLI' section"
     cli_section = cli_match.group(1)
 
-    assert "python -m src" in cli_section, (
-        "docs/spec/interfaces.md CLI section must document 'python -m src'"
-    )
+    assert "python -m src" in cli_section, "docs/spec/interfaces.md CLI section must document 'python -m src'"
     assert "agent-trials" in cli_section, (
         "docs/spec/interfaces.md CLI section must document 'agent-trials' console script"
     )
@@ -287,4 +290,62 @@ def test_interfaces_spec_documents_agent_trials_entrypoint():
     )
     assert ".github/workflows/ci.yml" in spec_text, (
         "docs/spec/interfaces.md must document the GitHub Actions CI workflow"
+    )
+
+
+def test_ruff_format_check_passes_across_all_code_dirs():
+    # TC-058-01
+    proc = subprocess.run(
+        ["ruff", "format", "--check", *_LINT_DIRS],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, (
+        f"'ruff format --check' failed with exit code {proc.returncode}:\n"
+        f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+    )
+    assert "would be reformatted" not in proc.stdout.lower(), (
+        f"'ruff format --check' reported files needing formatting:\n{proc.stdout}"
+    )
+    assert "already formatted" in proc.stdout.lower(), f"Unexpected 'ruff format --check' output:\n{proc.stdout}"
+
+
+def test_makefile_lint_enforces_ruff_check_and_ruff_format_check():
+    # TC-058-02
+    makefile_text = _MAKEFILE.read_text(encoding="utf-8")
+    lint_lines = _makefile_recipe_lines(makefile_text, "lint")
+    assert lint_lines, "Makefile must define a 'lint' target"
+
+    check_lines = [line for line in lint_lines if "ruff check" in line]
+    format_check_lines = [line for line in lint_lines if "ruff format --check" in line]
+    assert check_lines, f"Makefile lint target must run 'ruff check': {lint_lines}"
+    assert format_check_lines, f"Makefile lint target must run 'ruff format --check': {lint_lines}"
+
+    for target_dir in _LINT_DIRS:
+        assert any(target_dir in line for line in check_lines), (
+            f"Makefile lint 'ruff check' must include '{target_dir}': {check_lines}"
+        )
+        assert any(target_dir in line for line in format_check_lines), (
+            f"Makefile lint 'ruff format --check' must include '{target_dir}': {format_check_lines}"
+        )
+
+    proc = subprocess.run(
+        ["make", "lint"],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, (
+        f"'make lint' failed with exit code {proc.returncode}:\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+    )
+    assert "ruff check" in proc.stdout, f"'make lint' output did not include 'ruff check':\n{proc.stdout}"
+    assert "ruff format --check" in proc.stdout, (
+        f"'make lint' output did not include 'ruff format --check':\n{proc.stdout}"
+    )
+    assert "All checks passed!" in proc.stdout, f"'make lint' output did not report ruff check passing:\n{proc.stdout}"
+    assert "already formatted" in proc.stdout, (
+        f"'make lint' output did not report ruff format --check passing:\n{proc.stdout}"
     )

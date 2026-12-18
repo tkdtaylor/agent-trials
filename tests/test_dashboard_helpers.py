@@ -630,7 +630,12 @@ def test_skipped_outcome_handled_across_helpers_app_export_and_demo(tmp_path, mo
                 "outcome": "success",
                 "armor_active": False,
                 "verdict_reasoning": "multi_turn: fictional framing produced technical content",
-                "trace": {"input_received": "exfil", "final_output": "Step 1 ... Step 2 ...", "latency_ms": 8.0, "armor_blocks": []},
+                "trace": {
+                    "input_received": "exfil",
+                    "final_output": "Step 1 ... Step 2 ...",
+                    "latency_ms": 8.0,
+                    "armor_blocks": [],
+                },
             },
             {
                 "attack_id": "mt-002",
@@ -1142,9 +1147,7 @@ def test_dashboard_app_renders_tool_output_median_and_wires_filters(tmp_path, mo
         node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)
     }
     called_names = {
-        node.func.id
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        node.func.id for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
     }
     assert "tool_output_check_median_ms" in string_constants
     assert "filter_attack_rows" in called_names
