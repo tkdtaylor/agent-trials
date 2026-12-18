@@ -5,11 +5,7 @@
 
 ## Active milestones
 
-### v1.10: Final polish and edge-case hardening (Tasks 056 to 058)
-
-- [x] Task 056: Harden CLI startup `ImportError` / `--db` dir creation, single-agent `agent_type`, input-stage advisories, and `--ollama-timeout`
-- [x] Task 057: Polish lower sections of `README.md`, fix Streamlit `st.dataframe` deprecation, and remove remaining `Makefile` em dashes
-- [ ] Task 058: Run `ruff format` across the codebase and enforce `ruff format --check` in `make lint` and CI
+None (all planned tasks complete).
 
 ---
 
@@ -25,6 +21,12 @@ Candidate backlog items (not yet tasked):
 ---
 
 ## Completed milestones
+
+### v1.10: Final polish and edge-case hardening ✅ (2026-12-18)
+
+- [x] Task 056: Harden CLI startup `ImportError` / `--db` dir creation, single-agent `agent_type`, input-stage advisories, and `--ollama-timeout`
+- [x] Task 057: Polish lower sections of `README.md`, fix Streamlit `st.dataframe` deprecation, and remove remaining `Makefile` em dashes
+- [x] Task 058: Run `ruff format` across the codebase and enforce `ruff format --check` in `make lint` and CI
 
 ### v1.9: Live benchmark artifact refresh ✅ (2026-12-18)
 
