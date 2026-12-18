@@ -124,7 +124,7 @@ else:
         agents=selected_agents,
     )
     allowed_attack_ids = {r["id"] for r in filtered_rows}
-    st.dataframe(filtered_rows, use_container_width=True)
+    st.dataframe(filtered_rows, width="stretch")
 
 # --- Trace viewer ---
 st.header("Trace viewer")

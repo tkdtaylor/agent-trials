@@ -38,7 +38,7 @@ fitness-no-inline-verdict:
 fitness-layering:
 	@violations=$$(grep -n 'from src.agents' src/runner.py src/agent_wrapper.py 2>/dev/null || true); \
 	if [ -n "$$violations" ]; then \
-	  printf "F-002 (layering) FAILED — runner imports concrete agents:\n%s\n" "$$violations"; exit 1; \
+	  printf "F-002 (layering) FAILED: runner imports concrete agents:\n%s\n" "$$violations"; exit 1; \
 	fi; \
 	echo "F-002 (layering) passed."
 
