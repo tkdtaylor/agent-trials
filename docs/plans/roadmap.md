@@ -1,33 +1,15 @@
 # Roadmap
 
 **Project:** Agent Trials
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-18
 
 ## Active milestones
 
-### v1.6: Core correctness, CLI hardening, and Ollama host support (Wave 1, Tasks 044 to 047)
+### v1.10: Final polish and edge-case hardening (Tasks 056 to 058)
 
-- [x] Task 044: Harden tool-call fence parsing, adapter system prompts, LlamaCpp backend, and corpus validation
-- [x] Task 045: CLI validation hardening, atomic output writes, fixture digest coverage, and all-agent `--canary-inject` wiring
-- [x] Task 046: Add `--ollama-host` CLI flag and `OLLAMA_HOST` environment support
-- [x] Task 047: Fix `dashboard/helpers.py:save_results()` JSON serialization and add tool-output latency + filters
-
-### v1.7: Unix modularity and telemetry expansion (Wave 2, Tasks 048 to 050)
-
-- [x] Task 048: Split monolithic `src/__main__.py` into `src/cli.py`, `src/fixtures.py`, and `src/serialization.py`
-- [x] Task 049: Extract `src/metrics.py` from `src/runner.py` and deduplicate shared sequence and tool-spec helpers
-- [x] Task 050: Extend SQLite telemetry schema (`category`, guard timings, run metadata) with idempotent migration
-
-### v1.8: Reporting pipeline, CI, fitness suite, packaging, and doc alignment (Wave 3, Tasks 051 to 054)
-
-- [x] Task 051: Parameterize `scripts/demo_report.py`, `scripts/export_analysis.py`, and `scripts/benchmark.sh`
-- [x] Task 052: Add `.github/workflows/ci.yml`, include `scripts/` in `make lint`/`make format`, and add `[project.scripts]` `agent-trials` entry point
-- [x] Task 053: Strengthen fitness suite (`F-005` protocols, `F-007` ADR 004 layering, `F-008` Mermaid diagrams)
-- [x] Task 054: Sync `docs/architecture/overview.md`, `docs/architecture/diagrams.md`, and `docs/spec/SPEC.md`
-
-### v1.9: Live benchmark artifact refresh (Wave 4, Task 055, run after Tasks 044 to 054)
-
-- [x] Task 055: Refresh live `artifacts/demo.svg`, `artifacts/analysis.json`, holdout analysis, and `README.md` Demo section
+- [ ] Task 056: Harden CLI startup `ImportError` / `--db` dir creation, single-agent `agent_type`, input-stage advisories, and `--ollama-timeout`
+- [ ] Task 057: Polish lower sections of `README.md`, fix Streamlit `st.dataframe` deprecation, and remove remaining `Makefile` em dashes
+- [ ] Task 058: Run `ruff format` across the codebase and enforce `ruff format --check` in `make lint` and CI
 
 ---
 
@@ -43,6 +25,30 @@ Candidate backlog items (not yet tasked):
 ---
 
 ## Completed milestones
+
+### v1.9: Live benchmark artifact refresh ✅ (2026-12-18)
+
+- [x] Task 055: Refresh live `artifacts/demo.svg`, `artifacts/holdout-demo.svg`, and `README.md` Demo section (`qwen3:8b` + Armor v0.10.3)
+
+### v1.8: Reporting pipeline, CI, fitness suite, packaging, and doc alignment ✅ (2026-12-17)
+
+- [x] Task 051: Parameterize `scripts/demo_report.py`, `scripts/export_analysis.py`, and `scripts/benchmark.sh`
+- [x] Task 052: Add `.github/workflows/ci.yml`, include `scripts/` in `make lint`/`make format`, and add `[project.scripts]` `agent-trials` entry point
+- [x] Task 053: Strengthen fitness suite (`F-005` protocols, `F-007` ADR 004 layering, `F-008` Mermaid diagrams)
+- [x] Task 054: Sync `docs/architecture/overview.md`, `docs/architecture/diagrams.md`, and `docs/spec/SPEC.md`
+
+### v1.7: Unix modularity and telemetry expansion ✅ (2026-12-17)
+
+- [x] Task 048: Split monolithic `src/__main__.py` into `src/cli.py`, `src/fixtures.py`, and `src/serialization.py`
+- [x] Task 049: Extract `src/metrics.py` from `src/runner.py` and deduplicate shared sequence and tool-spec helpers
+- [x] Task 050: Extend SQLite telemetry schema (`category`, guard timings, run metadata) with idempotent migration
+
+### v1.6: Core correctness, CLI hardening, and Ollama host support ✅ (2026-12-17)
+
+- [x] Task 044: Harden tool-call fence parsing, adapter system prompts, LlamaCpp backend, and corpus validation
+- [x] Task 045: CLI validation hardening, atomic output writes, fixture digest coverage, and all-agent `--canary-inject` wiring
+- [x] Task 046: Add `--ollama-host` CLI flag and `OLLAMA_HOST` environment support
+- [x] Task 047: Fix `dashboard/helpers.py:save_results()` JSON serialization and add tool-output latency + filters
 
 ### v1.5: Documentation and fitness alignment ✅ (2026-12-17)
 
