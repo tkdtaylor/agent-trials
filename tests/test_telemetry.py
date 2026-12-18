@@ -687,3 +687,56 @@ def test_data_model_spec_documents_extended_sqlite_columns():
     assert "ALTER TABLE" in runs_db_section
 
 
+def test_recorder_creates_nested_parent_dirs_and_supports_memory(tmp_path, monkeypatch):
+    # TC-056-02
+    from src.cli import main
+
+    nested_db = tmp_path / "nested" / "dir" / "runs.db"
+    assert not nested_db.parent.exists()
+
+    rec = RunRecorder(db_path=str(nested_db))
+    assert nested_db.parent.is_dir()
+    assert nested_db.is_file()
+    run_id = rec.start_run(
+        model=None,
+        backend=None,
+        agent_types=["echo"],
+        iterations=1,
+        corpus_hash="nestedhash",
+        armor_version=None,
+        results_file="out.json",
+    )
+    assert isinstance(run_id, str) and len(run_id) > 0
+    row = fetch_run(str(nested_db), run_id)
+    assert row is not None
+    assert row["corpus_hash"] == "nestedhash"
+
+    # ":memory:" still initializes cleanly without creating a filesystem artifact
+    with monkeypatch.context() as mp:
+        mp.chdir(tmp_path)
+        mem_rec = RunRecorder(db_path=":memory:")
+        assert mem_rec._db_path == ":memory:"
+        assert not (tmp_path / ":memory:").exists()
+
+    # CLI run with nested --db creates parent directories and writes telemetry DB
+    cli_db = tmp_path / "cli_db" / "runs.db"
+    cli_out = tmp_path / "out.json"
+    assert not cli_db.parent.exists()
+
+    rc = main(
+        [
+            "--agent",
+            "echo",
+            "--no-armor",
+            "--iterations",
+            "1",
+            "--db",
+            str(cli_db),
+            "--output",
+            str(cli_out),
+        ]
+    )
+    assert rc == 0
+    assert cli_db.is_file()
+    assert "runs" in tables(str(cli_db))
+    assert "run_attacks" in tables(str(cli_db))

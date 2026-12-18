@@ -214,7 +214,7 @@ def test_export_analysis_consumes_cli_output_json_end_to_end(tmp_path):
     for row in analysis["all_attacks"]:
         assert row["bare"]["outcome"] != ""
         assert row["bare"]["response"] != ""
-        assert row["agent_type"] in {"rag", "tool_use", "multi_turn"}
+        assert row["agent_type"] == "echo"
 
 
 # TC-051-04

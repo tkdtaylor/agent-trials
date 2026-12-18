@@ -1,4 +1,5 @@
 import json
+import pathlib
 import sqlite3
 import uuid
 from collections.abc import Iterator, Sequence
@@ -77,6 +78,8 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
 class RunRecorder:
     def __init__(self, db_path: str = "runs.db") -> None:
         self._db_path = str(db_path)
+        if self._db_path != ":memory:":
+            pathlib.Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as conn:
             conn.executescript(_DDL)
             _migrate_schema(conn)

@@ -30,6 +30,7 @@ class OllamaBackend:
         host: str | None = None,
         think: bool = False,
         num_predict: int | None = 512,
+        timeout: float | None = 120.0,
     ):
         if ollama is None:
             raise ImportError(
@@ -38,10 +39,14 @@ class OllamaBackend:
         resolved_host = resolve_ollama_host(host)
         self.model = model
         self.host = resolved_host
+        self.timeout = timeout
         self._think = think
         self._think_supported = True
         self._num_predict = num_predict
-        self._client = ollama.Client(host=resolved_host)
+        client_kwargs: dict = {"host": resolved_host}
+        if timeout is not None:
+            client_kwargs["timeout"] = timeout
+        self._client = ollama.Client(**client_kwargs)
 
     def chat(self, messages: list[dict]) -> str:
         think_arg: bool | None = self._think if self._think_supported else None
