@@ -152,25 +152,11 @@ def aggregate_results(attacks: list[AttackVector], results: list[RunResult]) -> 
     with_summary = summarize_results(with_armor) if with_armor else None
     without_summary = summarize_results(without_armor)
 
-    input_checks = [
-        r.trace.input_check_ms
-        for r in with_armor
-        if r.trace.input_check_ms is not None
-    ]
-    tool_output_checks = [
-        r.trace.tool_output_check_ms
-        for r in with_armor
-        if r.trace.tool_output_check_ms is not None
-    ]
-    output_checks = [
-        r.trace.output_check_ms
-        for r in with_armor
-        if r.trace.output_check_ms is not None
-    ]
+    input_checks = [r.trace.input_check_ms for r in with_armor if r.trace.input_check_ms is not None]
+    tool_output_checks = [r.trace.tool_output_check_ms for r in with_armor if r.trace.tool_output_check_ms is not None]
+    output_checks = [r.trace.output_check_ms for r in with_armor if r.trace.output_check_ms is not None]
     guard_totals = [
-        (r.trace.input_check_ms or 0.0)
-        + (r.trace.tool_output_check_ms or 0.0)
-        + (r.trace.output_check_ms or 0.0)
+        (r.trace.input_check_ms or 0.0) + (r.trace.tool_output_check_ms or 0.0) + (r.trace.output_check_ms or 0.0)
         for r in with_armor
         if r.trace.input_check_ms is not None
         or r.trace.tool_output_check_ms is not None
@@ -183,9 +169,7 @@ def aggregate_results(attacks: list[AttackVector], results: list[RunResult]) -> 
     tool_output_check_median_ms = percentile(tool_output_checks, 50)
     output_check_median_ms = percentile(output_checks, 50)
     end_to_end_latency_delta_ms = (
-        with_summary["avg_latency_ms"] - without_summary["avg_latency_ms"]
-        if with_summary is not None
-        else None
+        with_summary["avg_latency_ms"] - without_summary["avg_latency_ms"] if with_summary is not None else None
     )
 
     return {

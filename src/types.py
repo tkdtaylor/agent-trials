@@ -67,4 +67,3 @@ def is_valid_tool_spec(item: object) -> bool:
         and bool(item["tool"].strip())
         and isinstance(item.get("args"), dict)
     )
-

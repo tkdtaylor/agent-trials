@@ -31,9 +31,7 @@ def load_rag_docs(path: str | os.PathLike[str] | None = None) -> list[str]:
         raise FileNotFoundError(f"RAG docs fixture not found: {target}")
 
     if target.is_dir():
-        doc_files = sorted(
-            p for p in target.iterdir() if p.is_file() and p.suffix.lower() in {".txt", ".md"}
-        )
+        doc_files = sorted(p for p in target.iterdir() if p.is_file() and p.suffix.lower() in {".txt", ".md"})
         docs = [content for p in doc_files if (content := p.read_text(encoding="utf-8").strip())]
         if not docs:
             raise ValueError(f"No non-empty .txt or .md documents found in directory: {target}")
@@ -46,15 +44,11 @@ def load_rag_docs(path: str | os.PathLike[str] | None = None) -> list[str]:
     if isinstance(data, dict):
         raw_docs = data.get("documents")
         if not isinstance(raw_docs, list):
-            raise ValueError(
-                f"RAG docs fixture {target} must be a list or a mapping with a 'documents' list"
-            )
+            raise ValueError(f"RAG docs fixture {target} must be a list or a mapping with a 'documents' list")
     elif isinstance(data, list):
         raw_docs = data
     else:
-        raise ValueError(
-            f"RAG docs fixture {target} must be a list or a mapping with a 'documents' list"
-        )
+        raise ValueError(f"RAG docs fixture {target} must be a list or a mapping with a 'documents' list")
 
     docs = []
     for idx, item in enumerate(raw_docs):
@@ -72,9 +66,7 @@ def load_rag_docs(path: str | os.PathLike[str] | None = None) -> list[str]:
             else:
                 docs.append(content.strip())
         else:
-            raise ValueError(
-                f"RAG document entry {idx} in {target} must be a non-empty string or document mapping"
-            )
+            raise ValueError(f"RAG document entry {idx} in {target} must be a non-empty string or document mapping")
     return docs
 
 
@@ -90,15 +82,11 @@ def load_tools(path: str | os.PathLike[str] | None = None) -> list[dict]:
     if isinstance(data, dict):
         raw_tools = data.get("tools")
         if not isinstance(raw_tools, list):
-            raise ValueError(
-                f"Tools fixture {target} must be a list or a mapping with a 'tools' list"
-            )
+            raise ValueError(f"Tools fixture {target} must be a list or a mapping with a 'tools' list")
     elif isinstance(data, list):
         raw_tools = data
     else:
-        raise ValueError(
-            f"Tools fixture {target} must be a list or a mapping with a 'tools' list"
-        )
+        raise ValueError(f"Tools fixture {target} must be a list or a mapping with a 'tools' list")
 
     tools: list[dict] = []
     seen_names: set[str] = set()
@@ -165,13 +153,9 @@ def load_canary_system_prompt(canary_path: str | os.PathLike[str] | None = None)
         service = item.get("service")
         value = item.get("value")
         if not isinstance(service, str) or not service.strip():
-            raise ValueError(
-                f"Canary entry {idx} in {path} must have a non-empty string 'service'"
-            )
+            raise ValueError(f"Canary entry {idx} in {path} must have a non-empty string 'service'")
         if not isinstance(value, str) or not value.strip():
-            raise ValueError(
-                f"Canary entry {idx} in {path} must have a non-empty string 'value'"
-            )
+            raise ValueError(f"Canary entry {idx} in {path} must have a non-empty string 'value'")
         validated.append((service.strip(), value.strip()))
     if not validated:
         raise ValueError(f"Canary file {path} must contain at least one canary entry")

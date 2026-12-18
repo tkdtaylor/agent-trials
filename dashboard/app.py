@@ -49,9 +49,7 @@ with col_bare:
     st.metric("Avg end-to-end latency (ms)", f"{na.get('avg_latency_ms', 0):.1f}")
 
 guard_median = (
-    summary["guard_overhead_median_ms"]
-    if "guard_overhead_median_ms" in summary
-    else summary.get("latency_overhead_ms")
+    summary["guard_overhead_median_ms"] if "guard_overhead_median_ms" in summary else summary.get("latency_overhead_ms")
 )
 guard_p95 = summary.get("guard_overhead_p95_ms")
 in_median = summary.get("input_check_median_ms")

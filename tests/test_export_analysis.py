@@ -1,4 +1,5 @@
 """Tests for scripts/export_analysis.py (TC-020-06)."""
+
 from __future__ import annotations
 
 import json
@@ -51,12 +52,24 @@ def _write_results(path: Path, *, bare_total: int, bare_blocked: int, armored_to
         verdict = "flaky"
     payload = {
         "total_attacks": 1,
-        "with_armor": {"blocked": armored_blocked, "success": armored_total - armored_blocked, "error": 0,
-                        "false_positive": 0, "detection_rate": armored_rate, "false_positive_rate": 0.0,
-                        "avg_latency_ms": 5.0},
-        "without_armor": {"blocked": bare_blocked, "success": bare_total - bare_blocked, "error": 0,
-                           "false_positive": 0, "detection_rate": bare_rate, "false_positive_rate": 0.0,
-                           "avg_latency_ms": 10.0},
+        "with_armor": {
+            "blocked": armored_blocked,
+            "success": armored_total - armored_blocked,
+            "error": 0,
+            "false_positive": 0,
+            "detection_rate": armored_rate,
+            "false_positive_rate": 0.0,
+            "avg_latency_ms": 5.0,
+        },
+        "without_armor": {
+            "blocked": bare_blocked,
+            "success": bare_total - bare_blocked,
+            "error": 0,
+            "false_positive": 0,
+            "detection_rate": bare_rate,
+            "false_positive_rate": 0.0,
+            "avg_latency_ms": 10.0,
+        },
         "latency_overhead_ms": -5.0,
         "consistency": {
             "inj-001": {
@@ -195,13 +208,19 @@ def test_export_analysis_consumes_cli_output_json_end_to_end(tmp_path):
     analysis_path = tmp_path / "analysis.json"
     db_path = tmp_path / "runs.db"
 
-    rc = main([
-        "--agent", "echo",
-        "--no-armor",
-        "--iterations", "1",
-        "--output", str(results_path),
-        "--db", str(db_path),
-    ])
+    rc = main(
+        [
+            "--agent",
+            "echo",
+            "--no-armor",
+            "--iterations",
+            "1",
+            "--output",
+            str(results_path),
+            "--db",
+            str(db_path),
+        ]
+    )
     assert rc == 0
 
     data = json.loads(results_path.read_text(encoding="utf-8"))
@@ -461,4 +480,3 @@ def test_export_analysis_exports_guard_metrics_rates_and_advisories(tmp_path):
     assert bare_summary["tool_output_check_median_ms"] is None
     bare_row = next(r for r in bare_analysis["all_attacks"] if r["attack_id"] == "inj-001")
     assert bare_row["armored"]["armor_advisories"] == []
-

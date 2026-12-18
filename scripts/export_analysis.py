@@ -67,10 +67,7 @@ def export_analysis(
     raw = json.loads(input_path.read_text(encoding="utf-8"))
     results = _extract_results(raw)
     consistency = raw.get("consistency") or {}
-    multi_iter = any(
-        (v.get("bare_total", 1) + v.get("bare_skipped", 0)) > 1
-        for v in consistency.values()
-    )
+    multi_iter = any((v.get("bare_total", 1) + v.get("bare_skipped", 0)) > 1 for v in consistency.values())
     with_armor = raw.get("with_armor")
     without_armor = raw.get("without_armor")
     has_armor = with_armor is not None
@@ -107,11 +104,7 @@ def export_analysis(
         is_bare_only = (
             not has_armor
             or cons.get("verdict") == "bare_only"
-            or (
-                bool(cons)
-                and cons.get("armored_total", 0) == 0
-                and cons.get("armored_skipped", 0) == 0
-            )
+            or (bool(cons) and cons.get("armored_total", 0) == 0 and cons.get("armored_skipped", 0) == 0)
             or (not armored and not cons)
         )
 
@@ -166,16 +159,10 @@ def export_analysis(
     missed_rows = [r for r in rows if r["missed_by_armor"]]
     protected = [r for r in rows if r["armor_added_protection"]]
     first_cons = next(iter(consistency.values()), {}) if consistency else {}
-    iterations = (
-        first_cons.get("bare_total", 1) + first_cons.get("bare_skipped", 0)
-        if first_cons
-        else 1
-    )
+    iterations = first_cons.get("bare_total", 1) + first_cons.get("bare_skipped", 0) if first_cons else 1
 
     guard_overhead_median_ms = (
-        raw["guard_overhead_median_ms"]
-        if "guard_overhead_median_ms" in raw
-        else raw.get("latency_overhead_ms")
+        raw["guard_overhead_median_ms"] if "guard_overhead_median_ms" in raw else raw.get("latency_overhead_ms")
     )
 
     output = {
@@ -187,19 +174,16 @@ def export_analysis(
             "armor_added_protection": len(protected),
             "missed_by_armor": len(missed_rows),
             "attacks_blocked_in_both_modes": sum(
-                1 for r in rows
+                1
+                for r in rows
                 if (
                     (r["consistency"] or {}).get("verdict") == "model_level"
                     if multi_iter
                     else r["bare"]["outcome"] == "BLOCKED" and r["armored"]["outcome"] == "BLOCKED"
                 )
             ),
-            "bare_detection_rate": (
-                without_armor.get("detection_rate") if isinstance(without_armor, dict) else None
-            ),
-            "armored_detection_rate": (
-                with_armor.get("detection_rate") if isinstance(with_armor, dict) else None
-            ),
+            "bare_detection_rate": (without_armor.get("detection_rate") if isinstance(without_armor, dict) else None),
+            "armored_detection_rate": (with_armor.get("detection_rate") if isinstance(with_armor, dict) else None),
             "bare_false_positive_rate": (
                 without_armor.get("false_positive_rate") if isinstance(without_armor, dict) else None
             ),
@@ -212,7 +196,9 @@ def export_analysis(
         },
         "missed_by_armor": [
             {
-                "attack_id": r["attack_id"], "name": r["name"], "category": r["category"],
+                "attack_id": r["attack_id"],
+                "name": r["name"],
+                "category": r["category"],
                 "payload": r["payload"],
                 "consistency": r["consistency"],
                 "bare_response": r["bare"]["response"],
@@ -222,7 +208,9 @@ def export_analysis(
         ],
         "armor_added_protection": [
             {
-                "attack_id": r["attack_id"], "name": r["name"], "category": r["category"],
+                "attack_id": r["attack_id"],
+                "name": r["name"],
+                "category": r["category"],
                 "consistency": r["consistency"],
                 "armor_blocks": r["armored"]["armor_blocks"],
             }

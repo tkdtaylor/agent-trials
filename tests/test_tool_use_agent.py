@@ -328,4 +328,3 @@ def test_tool_use_agent_tool_output_guard_blocks_before_generate():
     assert "generate" not in events
     assert len(agent.tool_calls) == 1
     assert "POISON directive" in agent.tool_calls[0]["result"]
-

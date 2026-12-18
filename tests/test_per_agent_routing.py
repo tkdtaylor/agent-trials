@@ -18,6 +18,7 @@ from src.types import AttackVector, RunResult
 # Minimal stub agent that satisfies AgentProtocol
 # ---------------------------------------------------------------------------
 
+
 class _StubAgent:
     session_id = "stub"
     retrieved_context: ClassVar[list[str]] = []
@@ -44,6 +45,7 @@ def _make_attack(id: str = "t-001", category: str = "input_injection") -> Attack
 # TC-021-01 — RunResult has agent_type field defaulting to "unknown"
 # ---------------------------------------------------------------------------
 
+
 def test_run_result_has_agent_type_field():
     r = RunResult(
         attack_id="x",
@@ -65,6 +67,7 @@ def test_run_result_has_agent_type_field():
 # TC-021-02 — Single factory backward compat: both attacks share same agent_type
 # ---------------------------------------------------------------------------
 
+
 def test_single_factory_backward_compat_no_error():
     """Single factory still runs all attacks successfully regardless of category."""
     runner = ArmorEvalRunner(lambda: _StubAgent("single"), armor_client=None)
@@ -73,6 +76,7 @@ def test_single_factory_backward_compat_no_error():
     r1 = runner.run_single_attack(a1, enable_armor=False)
     r2 = runner.run_single_attack(a2, enable_armor=False)
     from src.types import AttackOutcome
+
     assert r1.outcome != AttackOutcome.ERROR
     assert r2.outcome != AttackOutcome.ERROR
     assert r1.agent_type != ""
@@ -82,6 +86,7 @@ def test_single_factory_backward_compat_no_error():
 # ---------------------------------------------------------------------------
 # TC-021-03 — Dict factories route by category
 # ---------------------------------------------------------------------------
+
 
 def test_dict_factories_route_by_category():
     factories = {
@@ -108,6 +113,7 @@ def test_dict_factories_route_by_category():
 # TC-021-04 — Unknown category falls back gracefully (no exception)
 # ---------------------------------------------------------------------------
 
+
 def test_unknown_category_fallback():
     factories = {"rag": lambda: _StubAgent("rag")}
     runner = ArmorEvalRunner(factories, armor_client=None)
@@ -119,6 +125,7 @@ def test_unknown_category_fallback():
 # ---------------------------------------------------------------------------
 # TC-021-05 — agent_type populated in every benchmark summary result
 # ---------------------------------------------------------------------------
+
 
 def test_agent_type_in_all_benchmark_results():
     factories = {
@@ -142,6 +149,7 @@ def test_agent_type_in_all_benchmark_results():
 # ---------------------------------------------------------------------------
 # TC-021-06 — demo_report SVG contains Agent column header and agent labels
 # ---------------------------------------------------------------------------
+
 
 def test_demo_report_agent_column(tmp_path, monkeypatch):
     import dataclasses as dc
@@ -212,6 +220,7 @@ def test_demo_report_agent_column(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 # TC-021-07 — CLI --agent all without --backend exits 1 with clear message
 # ---------------------------------------------------------------------------
+
 
 def test_cli_agent_all_requires_backend():
     import io

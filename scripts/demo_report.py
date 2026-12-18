@@ -197,9 +197,7 @@ def _format_summary_text(summary: dict) -> str:
     ]
     tool_output_med = summary.get("tool_output_check_median_ms")
     if tool_output_med is not None:
-        lines.append(
-            f"[bold]Tool output check[/bold]  [dim]median {tool_output_med:.1f} ms[/dim]"
-        )
+        lines.append(f"[bold]Tool output check[/bold]  [dim]median {tool_output_med:.1f} ms[/dim]")
     return "\n".join(lines)
 
 
@@ -223,6 +221,7 @@ def run_demo(
         else:
             try:
                 from importlib.metadata import version as _pkg_version
+
                 _armor_ver = _pkg_version("armor-ai")
             except Exception:
                 _armor_ver = "unknown"
@@ -270,10 +269,7 @@ def run_demo(
     table.add_column("Armor", justify="center", width=10)
 
     consistency = summary.get("consistency") or {}
-    multi_iter = any(
-        (v.get("bare_total", 1) + v.get("bare_skipped", 0)) > 1
-        for v in consistency.values()
-    )
+    multi_iter = any((v.get("bare_total", 1) + v.get("bare_skipped", 0)) > 1 for v in consistency.values())
 
     attacks_sorted = sorted(
         attacks,
@@ -416,9 +412,7 @@ def run_demo(
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Generate a terminal-style SVG demo report from results JSON."
-    )
+    parser = argparse.ArgumentParser(description="Generate a terminal-style SVG demo report from results JSON.")
     parser.add_argument(
         "--input",
         default=None,

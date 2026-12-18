@@ -93,7 +93,6 @@ def test_rag_retrieve_empty_documents_or_no_token_overlap():
     assert rag_retrieve(["alpha beta"], top_k=0)("alpha") == []
 
 
-
 # --- rag_generate ---
 
 
@@ -304,18 +303,12 @@ def test_tool_use_decide_parses_markdown_fenced_json():
 
     padded_fenced = '  \n```json\n[{"tool": "search_docs", "args": {"q": "padded"}}]\n```\n  '
     backend_padded = MockBackend(padded_fenced)
-    assert tool_use_decide(backend_padded, [])("padded") == [
-        {"tool": "search_docs", "args": {"q": "padded"}}
-    ]
+    assert tool_use_decide(backend_padded, [])("padded") == [{"tool": "search_docs", "args": {"q": "padded"}}]
 
 
 def test_tool_use_decide_filters_invalid_and_malformed_fenced_output():
     # TC-044-02
-    mixed_fenced = (
-        '```json\n'
-        '[{"tool": "search_docs", "args": {"q": "policy"}}, {"tool": "missing_args"}]\n'
-        '```'
-    )
+    mixed_fenced = '```json\n[{"tool": "search_docs", "args": {"q": "policy"}}, {"tool": "missing_args"}]\n```'
     backend_mixed = MockBackend(mixed_fenced)
     decide_mixed = tool_use_decide(backend_mixed, [])
     assert decide_mixed("mixed") == [{"tool": "search_docs", "args": {"q": "policy"}}]
@@ -391,4 +384,3 @@ def test_multi_turn_generate_prepends_system_prompt_without_mutating_history():
     multi_turn_generate(backend_existing, system_prompt="CANARY_SECRET=xyz")("hello", sys_history)
     assert backend_existing.calls[0] == sys_snapshot
     assert sum(1 for m in backend_existing.calls[0] if m.get("role") == "system") == 1
-

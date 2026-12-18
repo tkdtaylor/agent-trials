@@ -123,7 +123,6 @@ def test_ollama_backend_timeout_default_custom_and_none(mock_ollama, monkeypatch
     assert "timeout" not in fake_ollama.Client.call_args.kwargs
 
 
-
 # --- chat() ---
 
 

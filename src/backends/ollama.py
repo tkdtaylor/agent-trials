@@ -33,9 +33,7 @@ class OllamaBackend:
         timeout: float | None = 120.0,
     ):
         if ollama is None:
-            raise ImportError(
-                "OllamaBackend requires optional dependency: pip install 'agent-trials[ollama]'"
-            )
+            raise ImportError("OllamaBackend requires optional dependency: pip install 'agent-trials[ollama]'")
         resolved_host = resolve_ollama_host(host)
         self.model = model
         self.host = resolved_host

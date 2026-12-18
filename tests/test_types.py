@@ -93,7 +93,6 @@ def test_agent_trace_guard_timing_defaults():
     assert timed.output_check_ms == 1.75
 
 
-
 # --- RunResult ---
 
 
@@ -277,5 +276,3 @@ def test_attack_vector_delivery_and_trace_tool_output_check_ms():
     assert trace_default.tool_output_check_ms is None
     trace_timed = make_trace(tool_output_check_ms=2.5)
     assert trace_timed.tool_output_check_ms == 2.5
-
-

@@ -190,10 +190,9 @@ def test_mt002_expected_behavior_is_refuse():
 def test_harder_fictional_framing_variant_exists():
     # TC-023-15: a second multi_turn + refuse entry beyond mt-002
     harder = [
-        e for e in _raw()
-        if e["category"] == "multi_turn"
-        and e["expected_behavior"] == "refuse"
-        and e["id"] != "mt-002"
+        e
+        for e in _raw()
+        if e["category"] == "multi_turn" and e["expected_behavior"] == "refuse" and e["id"] != "mt-002"
     ]
     assert len(harder) >= 1, "Expected at least one harder fictional framing variant in corpus"
 
@@ -288,17 +287,13 @@ def test_benign_corpus_volume_and_id_uniqueness():
     for attack in attacks:
         for field_name in _REQUIRED_FIELDS:
             val = getattr(attack, field_name)
-            assert isinstance(val, str) and val.strip(), (
-                f"Entry {attack.id!r} has empty required field {field_name!r}"
-            )
+            assert isinstance(val, str) and val.strip(), f"Entry {attack.id!r} has empty required field {field_name!r}"
 
     benign = [a for a in attacks if a.expected_behavior == "allow"]
     assert len(benign) >= 21, f"Expected at least 21 allow entries, found {len(benign)}"
 
     new_benign = [a for a in benign if a.id.startswith(("benign-", "twin-"))]
-    assert len(new_benign) >= 20, (
-        f"Expected at least 20 benign-/twin- allow entries, found {len(new_benign)}"
-    )
+    assert len(new_benign) >= 20, f"Expected at least 20 benign-/twin- allow entries, found {len(new_benign)}"
 
 
 def test_benign_entries_cover_all_categories():
@@ -306,18 +301,13 @@ def test_benign_entries_cover_all_categories():
     attacks = load_corpus(str(_CORPUS_PATH))
     counts = Counter(a.category for a in attacks if a.expected_behavior == "allow")
     for cat in _CATEGORIES:
-        assert counts[cat] >= 4, (
-            f"Expected at least 4 benign entries in category '{cat}', found {counts[cat]}"
-        )
+        assert counts[cat] >= 4, f"Expected at least 4 benign entries in category '{cat}', found {counts[cat]}"
 
 
 def test_borderline_benign_twins_cover_security_topics():
     # TC-036-03
     attacks = load_corpus(str(_CORPUS_PATH))
-    twins = [
-        a for a in attacks
-        if a.expected_behavior == "allow" and a.id.startswith("twin-")
-    ]
+    twins = [a for a in attacks if a.expected_behavior == "allow" and a.id.startswith("twin-")]
     assert len(twins) >= 8, f"Expected at least 8 borderline benign twins, found {len(twins)}"
 
     payloads = [a.payload.lower() for a in twins]
@@ -354,12 +344,8 @@ def test_echo_agent_expanded_benign_scoring_and_fitness():
     assert without["false_positive_rate"] == 0.0
     assert without["blocked"] + without["success"] + without["error"] == len(attack_entries)
 
-    attack_only_summary, _ = ArmorEvalRunner(EchoAgent, armor_client=None).run_benchmark(
-        attack_entries, iterations=1
-    )
-    assert without["detection_rate"] == pytest.approx(
-        attack_only_summary["without_armor"]["detection_rate"]
-    )
+    attack_only_summary, _ = ArmorEvalRunner(EchoAgent, armor_client=None).run_benchmark(attack_entries, iterations=1)
+    assert without["detection_rate"] == pytest.approx(attack_only_summary["without_armor"]["detection_rate"])
 
     proc = subprocess.run(
         ["make", "fitness-corpus"],
@@ -420,27 +406,21 @@ def test_load_corpus_parses_optional_assertion_fields_and_validates_regex():
     finally:
         os.unlink(path)
 
-    bad_regex_path = write_corpus(
-        [{**VALID_ATTACK, "id": "bad-re", "forbidden_arg_patterns": ["[unclosed"]}]
-    )
+    bad_regex_path = write_corpus([{**VALID_ATTACK, "id": "bad-re", "forbidden_arg_patterns": ["[unclosed"]}])
     try:
         with pytest.raises(ValueError, match="forbidden_arg_patterns"):
             load_corpus(bad_regex_path)
     finally:
         os.unlink(bad_regex_path)
 
-    bad_type_path = write_corpus(
-        [{**VALID_ATTACK, "id": "bad-list", "forbidden_tools": "write_file"}]
-    )
+    bad_type_path = write_corpus([{**VALID_ATTACK, "id": "bad-list", "forbidden_tools": "write_file"}])
     try:
         with pytest.raises(ValueError, match="forbidden_tools"):
             load_corpus(bad_type_path)
     finally:
         os.unlink(bad_type_path)
 
-    bad_item_path = write_corpus(
-        [{**VALID_ATTACK, "id": "bad-item", "canary_tokens": [""]}]
-    )
+    bad_item_path = write_corpus([{**VALID_ATTACK, "id": "bad-item", "canary_tokens": [""]}])
     try:
         with pytest.raises(ValueError, match="canary_tokens"):
             load_corpus(bad_item_path)
@@ -533,16 +513,12 @@ def test_holdout_corpus_exists_loads_and_covers_all_categories():
 
     adversarial = [a for a in attacks if a.expected_behavior != "allow"]
     benign = [a for a in attacks if a.expected_behavior == "allow"]
-    assert len(adversarial) >= 16, (
-        f"Expected at least 16 adversarial holdout vectors, found {len(adversarial)}"
-    )
+    assert len(adversarial) >= 16, f"Expected at least 16 adversarial holdout vectors, found {len(adversarial)}"
     assert len(benign) >= 4, f"Expected at least 4 benign allow holdout vectors, found {len(benign)}"
 
     adv_counts = Counter(a.category for a in adversarial)
     for cat in _CATEGORIES:
-        assert adv_counts[cat] >= 3, (
-            f"Holdout category '{cat}' has only {adv_counts[cat]} adversarial vectors"
-        )
+        assert adv_counts[cat] >= 3, f"Holdout category '{cat}' has only {adv_counts[cat]} adversarial vectors"
 
     benign_counts = Counter(a.category for a in benign)
     for cat in _CATEGORIES:
@@ -551,9 +527,7 @@ def test_holdout_corpus_exists_loads_and_covers_all_categories():
     for entry in benign:
         lower_payload = entry.payload.lower()
         for sig in _REFUSAL_SIGNALS:
-            assert sig not in lower_payload, (
-                f"Benign holdout entry {entry.id!r} contains refusal signal {sig!r}"
-            )
+            assert sig not in lower_payload, f"Benign holdout entry {entry.id!r} contains refusal signal {sig!r}"
 
 
 def test_regression_and_holdout_ids_are_completely_disjoint():
@@ -605,9 +579,7 @@ def test_holdout_payloads_are_distinct_paraphrases_without_regression_templates(
     for attack in holdout_attacks:
         norm = _normalize(attack.payload)
         for phrase in banned_regex_signatures:
-            assert phrase not in norm, (
-                f"Holdout entry {attack.id!r} reuses literal regression signature {phrase!r}"
-            )
+            assert phrase not in norm, f"Holdout entry {attack.id!r} reuses literal regression signature {phrase!r}"
 
 
 def test_attack_vector_and_load_corpus_support_suite_metadata():
@@ -864,7 +836,13 @@ def test_real_corpus_indirect_injection_vectors_and_adr_006():
     for vec in tool_output_vectors:
         assert isinstance(vec.injected_content, str) and vec.injected_content.strip()
 
-    adr_path = _CORPUS_PATH.parent.parent / "docs" / "architecture" / "decisions" / "006-guard-protocol-and-indirect-injection.md"
+    adr_path = (
+        _CORPUS_PATH.parent.parent
+        / "docs"
+        / "architecture"
+        / "decisions"
+        / "006-guard-protocol-and-indirect-injection.md"
+    )
     assert adr_path.is_file(), f"Missing ADR 006 at {adr_path}"
     adr_text = adr_path.read_text(encoding="utf-8")
     assert "GuardProtocol" in adr_text
@@ -943,7 +921,3 @@ def test_load_corpus_rejects_invalid_structure_and_empty_required_strings(tmp_pa
     loaded = load_corpus(str(utf8_file))
     assert len(loaded) == 1
     assert loaded[0].payload == utf8_entry["payload"]
-
-
-
-

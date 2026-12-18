@@ -88,9 +88,7 @@ def build_attack_table(summary: dict) -> list[dict]:
                     armored_str = f"{cons.get('armored_allowed', 0)}/{armored_total} allowed"
             else:
                 bare_str = (
-                    "SKIPPED"
-                    if bare_total == 0 and bare_skipped > 0
-                    else f"{cons.get('bare_blocked', 0)}/{bare_total}"
+                    "SKIPPED" if bare_total == 0 and bare_skipped > 0 else f"{cons.get('bare_blocked', 0)}/{bare_total}"
                 )
                 if armored_total == 0 and armored_skipped > 0:
                     armored_str = "SKIPPED"
@@ -158,9 +156,7 @@ def filter_raw_results(
     empty filtered attack table.
     """
     if armor_mode not in _VALID_ARMOR_MODES:
-        raise ValueError(
-            f"Invalid armor_mode {armor_mode!r}; expected one of {sorted(_VALID_ARMOR_MODES)}"
-        )
+        raise ValueError(f"Invalid armor_mode {armor_mode!r}; expected one of {sorted(_VALID_ARMOR_MODES)}")
 
     allowed_ids = set(attack_ids) if attack_ids is not None else None
     filtered: list[dict] = []
@@ -174,4 +170,3 @@ def filter_raw_results(
             continue
         filtered.append(entry)
     return filtered
-

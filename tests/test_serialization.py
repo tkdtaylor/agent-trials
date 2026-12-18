@@ -107,14 +107,11 @@ def test_checkpoints_dashboard_and_cli_reuse_shared_serialization(tmp_path):
         tree = ast.parse(source, filename=str(path))
 
         imports_serialization = any(
-            isinstance(node, ast.ImportFrom) and node.module == "src.serialization"
-            for node in ast.walk(tree)
+            isinstance(node, ast.ImportFrom) and node.module == "src.serialization" for node in ast.walk(tree)
         )
         assert imports_serialization, f"{path} must import from src.serialization"
 
-        local_func_names = {
-            node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
-        }
+        local_func_names = {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
         assert "_json_default" not in local_func_names, f"Duplicate _json_default in {path}"
         assert "_default" not in local_func_names, f"Duplicate _default in {path}"
 

@@ -144,4 +144,3 @@ def test_save_results_writes_atomically_and_leaves_no_tmp_files(tmp_path, monkey
 
     assert list(out_dir.glob("*.tmp")) == []
     assert load_results(str(out_file))["total_attacks"] == 2
-

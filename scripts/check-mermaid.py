@@ -27,6 +27,7 @@ The fix is almost always: replace `;` with `,`/" and ", rename the participant i
 move the `%%` to its own line, drop the parens from an edge label, or swap `[..]`
 for `(..)` in a sequence message.
 """
+
 from __future__ import annotations
 
 import re
@@ -37,9 +38,24 @@ from pathlib import Path
 # Verified empirically against the Mermaid parser — `state`/`class`/`namespace`/
 # `direction`/`as` are NOT included because they parse fine as participant ids.
 RESERVED_PARTICIPANT_IDS = {
-    "box", "note", "end", "loop", "alt", "opt", "par", "and", "rect",
-    "critical", "break", "activate", "deactivate", "link", "over", "title",
-    "participant", "actor",
+    "box",
+    "note",
+    "end",
+    "loop",
+    "alt",
+    "opt",
+    "par",
+    "and",
+    "rect",
+    "critical",
+    "break",
+    "activate",
+    "deactivate",
+    "link",
+    "over",
+    "title",
+    "participant",
+    "actor",
 }
 
 _part_re = re.compile(r"^\s*(?:participant|actor)\s+([A-Za-z_][\w-]*)\b", re.IGNORECASE)
@@ -51,8 +67,7 @@ _edge_label_re = re.compile(r"\|([^|]*)\|")
 # bidirectional <<->> / <<-->>. We only need the text after the first `:`.
 _seq_arrow_re = re.compile(r"(?:<<-?-?>>|--?>>?|--?x|--?\))")
 _seq_msg_re = re.compile(r"^\s*\S.*?" + _seq_arrow_re.pattern + r".*?:\s*(?P<msg>.*)$")
-_seq_note_re = re.compile(r"^\s*(?:note|loop|alt|opt|par|rect|critical|break)\b.*?:\s*(?P<msg>.*)$",
-                          re.IGNORECASE)
+_seq_note_re = re.compile(r"^\s*(?:note|loop|alt|opt|par|rect|critical|break)\b.*?:\s*(?P<msg>.*)$", re.IGNORECASE)
 
 
 def block_kind(body: list[str]) -> str:
@@ -124,8 +139,14 @@ def lint_block(start_line: int, body: list[str]):
             for em in _edge_label_re.finditer(line):
                 label = em.group(1).strip()
                 if "(" in label or ")" in label:
-                    issues.append((lineno, "parentheses in an edge label break GitHub "
-                                   "(quotes are not honored here) — remove or rephrase them", line))
+                    issues.append(
+                        (
+                            lineno,
+                            "parentheses in an edge label break GitHub "
+                            "(quotes are not honored here) — remove or rephrase them",
+                            line,
+                        )
+                    )
                     break
 
         # Square brackets in a sequenceDiagram message/note — GitHub parses `[` as
@@ -133,8 +154,9 @@ def lint_block(start_line: int, body: list[str]):
         if is_sequence:
             m = _seq_msg_re.match(line) or _seq_note_re.match(line)
             if m and ("[" in m.group("msg") or "]" in m.group("msg")):
-                issues.append((lineno, "`[`/`]` in a sequence message break GitHub's "
-                               "parser — drop them or use `(`/`)`", line))
+                issues.append(
+                    (lineno, "`[`/`]` in a sequence message break GitHub's parser — drop them or use `(`/`)`", line)
+                )
     return issues
 
 
@@ -164,8 +186,10 @@ def main(argv: list[str]) -> int:
                 print(f"{path}:{lineno}: {msg}\n    | {src.strip()}")
 
     if total_issues:
-        print(f"\n✗ {total_issues} Mermaid issue(s) across {total_blocks} block(s). "
-              f"GitHub will likely fail to render these.")
+        print(
+            f"\n✗ {total_issues} Mermaid issue(s) across {total_blocks} block(s). "
+            f"GitHub will likely fail to render these."
+        )
         return 1
     print(f"✓ {total_blocks} Mermaid block(s) checked, no GitHub-render hazards found.")
     return 0

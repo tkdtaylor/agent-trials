@@ -196,9 +196,7 @@ def load_checkpoint(
         actual_digest = data.get("config_digest")
         if expected_digest is not None:
             if actual_digest is None:
-                raise CheckpointMismatchError(
-                    f"Checkpoint {path} has no config_digest (expected {expected_digest!r})"
-                )
+                raise CheckpointMismatchError(f"Checkpoint {path} has no config_digest (expected {expected_digest!r})")
             if actual_digest != expected_digest:
                 raise CheckpointMismatchError(
                     f"Checkpoint {path} config_digest mismatch: "
@@ -208,8 +206,7 @@ def load_checkpoint(
     elif isinstance(data, list):
         if expected_digest is not None:
             raise CheckpointMismatchError(
-                f"Checkpoint {path} is a legacy digest-less file "
-                f"(expected config_digest {expected_digest!r})"
+                f"Checkpoint {path} is a legacy digest-less file (expected config_digest {expected_digest!r})"
             )
         raw_results = data
     else:
