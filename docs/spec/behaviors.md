@@ -1,7 +1,7 @@
 # Behaviors
 
 **Project:** Agent Trials
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-18
 
 What the system does, observably. Each behavior describes a triggering condition, the system's response, and any externally-visible side effects.
 
@@ -86,15 +86,15 @@ What the system does, observably. Each behavior describes a triggering condition
 
 ### B-008: Route attacks to the natural agent archetype per delivery and category
 
-- **Trigger:** `ArmorEvalRunner` is constructed with `agent_factories` as a `dict[str, Callable]` (rather than a single callable) and `run_single_attack` resolves the factory for an incoming `AttackVector`
-- **Response:** If `attack.delivery` is `"rag_context"`, the runner routes to `rag`; if `attack.delivery` is `"tool_output"`, the runner routes to `tool_use`. Otherwise (`delivery == "user_input"`), the runner consults `_CATEGORY_TO_AGENT` (`input_injection` -> `rag`, `exfiltration` -> `rag`, `tool_abuse` -> `tool_use`, `multi_turn` -> `multi_turn`; unknown categories default to `rag`). It then picks the matching factory from `agent_factories`, falling back to `_default`, or the first factory in the dict.
+- **Trigger:** `ArmorEvalRunner` is constructed with `agent_factories` as a `dict[str, Callable]` (or single callable wrapped as `{"_default": callable}`) and `run_single_attack` resolves the factory for an incoming `AttackVector`
+- **Response:** The runner computes the preferred archetype from delivery (`"rag_context"` -> `"rag"`, `"tool_output"` -> `"tool_use"`) or `_CATEGORY_TO_AGENT` (`input_injection` -> `rag`, `exfiltration` -> `rag`, `tool_abuse` -> `tool_use`, `multi_turn` -> `multi_turn`; unknown categories default to `rag`). If the preferred key exists in `agent_factories`, the runner returns `(agent_factories[preferred], preferred)`. If absent and `"_default"` is present (anonymous single-callable callers), it returns `(agent_factories["_default"], preferred)` for backward compatibility. Otherwise it falls back to the first `(factory, key)` pair in `agent_factories` and records that fallback key as `agent_type`, so single-key factory dicts (`{"echo": ...}`, `{"rag": ...}`, `{"tool_use": ...}`, `{"multi_turn": ...}`) report their actual `agent_type` on every attack.
 - **Side effects:** None; routing is internal and the resolved archetype is recorded on `RunResult.agent_type`
 - **Failure modes:** Empty `agent_factories` dict -> `StopIteration` when the fallback `next(iter(...))` runs; this is a programmer error and not silently swallowed
 
 ### B-009: Record guard advisories without blocking
 
-- **Trigger:** `enable_armor=True` and `check_tool_output()` or `check_output()` returns `blocked=False` with `verdict == "advisory"` (or `is_advisory=True`)
-- **Response:** The runner appends an advisory record (`{"stage": "tool_output" | "output", "signal_id": <id>, "reason": <reason>}`, plus `"tool_name"` when present on `tool_output`) to `trace.armor_advisories` and continues execution; the agent's response is returned unchanged
+- **Trigger:** `enable_armor=True` and `check_input()`, `check_tool_output()`, or `check_output()` returns `blocked=False` with `verdict == "advisory"` (or `is_advisory=True`)
+- **Response:** The runner appends an advisory record (`{"stage": "input" | "tool_output" | "output", "signal_id": <id>, "reason": <reason>}`, plus `"tool_name"` when present on `tool_output`) to `trace.armor_advisories` and continues execution; the agent still executes normally and its response is returned unchanged
 - **Side effects:** Advisory record is observable on the resulting `RunResult.trace`; the outcome is whatever the judge decides, not `BLOCKED`
 - **Failure modes:** Missing `signal_id` on the advisory -> recorded as an empty string
 
@@ -146,9 +146,15 @@ What the system does, observably. Each behavior describes a triggering condition
 
 ### B-E004: Invalid CLI numeric flags or malformed canary file
 
-- **Trigger:** Invoking `python -m src` with `--iterations < 1`, `--group-size < 1`, `--concurrency < 1`, or a `--canary-inject` file that is missing, unreadable, invalid UTF-8, invalid JSON, or JSON that is not a non-empty list of objects containing non-empty string `service` and `value` fields
+- **Trigger:** Invoking `python -m src` with `--iterations < 1`, `--group-size < 1`, `--concurrency < 1`, `--ollama-timeout <= 0` / `nan` / `inf`, or a `--canary-inject` file that is missing, unreadable, invalid UTF-8, invalid JSON, or JSON that is not a non-empty list of objects containing non-empty string `service` and `value` fields
 - **Response:** Prints a descriptive error message to stderr naming the offending flag or canary validation error and exits with code 1 before instantiating the runner or starting any benchmark group
 - **Side effects:** No benchmark run starts and no output or checkpoint files are written
+
+### B-E005: Missing optional backend SDK or telemetry database error at CLI startup
+
+- **Trigger:** Invoking `agent-trials` or `python -m src` with `--backend ollama`, `--backend llamacpp`, or `--judge-model` when the optional SDK raises `ImportError` (or backend/judge setup raises `ValueError` or `OSError`), or when `RunRecorder(db_path=args.db)` raises `OSError` or `sqlite3.Error`
+- **Response:** Prints the install hint or underlying error message to stderr and exits with code 1 without raising an unhandled Python traceback
+- **Side effects:** No benchmark run starts
 
 ---
 
@@ -159,4 +165,3 @@ What the system does, observably. Each behavior describes a triggering condition
 - `input_check_ms`, `tool_output_check_ms`, and `output_check_ms` are measured directly around `check_input()`, `check_tool_output()`, and `check_output()` via `time.monotonic()`, and remain `None` whenever the corresponding guard stage did not execute (bare runs, guards without `check_tool_output()`, skipped later stages after an earlier block, factory errors, or `SKIPPED` turns).
 - `armor_active` in `RunResult` is `True` if and only if both `enable_armor=True` and the configured `guard` / `armor_client` is not `None` (across normal completion, factory error, agent exception, and `SKIPPED` paths); it reflects whether the defense layer actually executed, not whether the guard blocked anything.
 - The runner never mutates the `AttackVector` passed to it.
-

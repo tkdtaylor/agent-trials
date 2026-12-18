@@ -63,21 +63,21 @@ def test_host_resolves_env_var_default_and_explicit_override(mock_ollama, monkey
     monkeypatch.setenv("OLLAMA_HOST", "http://gpu-box:11434")
     backend_env = OllamaBackend()
     assert backend_env.host == "http://gpu-box:11434"
-    fake_ollama.Client.assert_called_with(host="http://gpu-box:11434")
+    fake_ollama.Client.assert_called_with(host="http://gpu-box:11434", timeout=120.0)
 
     backend_override = OllamaBackend(host="http://override:11434")
     assert backend_override.host == "http://override:11434"
-    fake_ollama.Client.assert_called_with(host="http://override:11434")
+    fake_ollama.Client.assert_called_with(host="http://override:11434", timeout=120.0)
 
     monkeypatch.setenv("OLLAMA_HOST", "   ")
     backend_blank = OllamaBackend()
     assert backend_blank.host == "http://localhost:11434"
-    fake_ollama.Client.assert_called_with(host="http://localhost:11434")
+    fake_ollama.Client.assert_called_with(host="http://localhost:11434", timeout=120.0)
 
     monkeypatch.delenv("OLLAMA_HOST", raising=False)
     backend_default = OllamaBackend()
     assert backend_default.host == "http://localhost:11434"
-    fake_ollama.Client.assert_called_with(host="http://localhost:11434")
+    fake_ollama.Client.assert_called_with(host="http://localhost:11434", timeout=120.0)
 
 
 def test_ollama_backend_raises_clear_import_error_when_ollama_missing():
@@ -102,6 +102,26 @@ def test_ollama_backend_raises_clear_import_error_when_ollama_missing():
     assert mod.ollama is None
     with pytest.raises(ImportError, match="ollama"):
         mod.OllamaBackend()
+
+
+def test_ollama_backend_timeout_default_custom_and_none(mock_ollama, monkeypatch):
+    # TC-056-05
+    fake_ollama, _ = mock_ollama
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+
+    backend_default = OllamaBackend()
+    assert backend_default.timeout == 120.0
+    fake_ollama.Client.assert_called_with(host="http://localhost:11434", timeout=120.0)
+
+    backend_custom = OllamaBackend(timeout=45.0)
+    assert backend_custom.timeout == 45.0
+    fake_ollama.Client.assert_called_with(host="http://localhost:11434", timeout=45.0)
+
+    backend_none = OllamaBackend(timeout=None)
+    assert backend_none.timeout is None
+    fake_ollama.Client.assert_called_with(host="http://localhost:11434")
+    assert "timeout" not in fake_ollama.Client.call_args.kwargs
+
 
 
 # --- chat() ---

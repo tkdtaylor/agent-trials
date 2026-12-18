@@ -57,14 +57,43 @@ class ArmorEvalRunner:
         self._judge: JudgeProtocol = judge if judge is not None else DeterministicJudge()
 
     def _resolve_factory(self, attack: AttackVector) -> tuple[Callable[[], AgentProtocol], str]:
-        agent_type = _DELIVERY_TO_AGENT.get(
+        preferred = _DELIVERY_TO_AGENT.get(
             attack.delivery,
             _CATEGORY_TO_AGENT.get(attack.category, "rag"),
         )
-        factory = self._agent_factories.get(agent_type) or self._agent_factories.get("_default")
-        if factory is None:
-            factory = next(iter(self._agent_factories.values()))
-        return factory, agent_type
+        if preferred in self._agent_factories:
+            return self._agent_factories[preferred], preferred
+        if "_default" in self._agent_factories:
+            return self._agent_factories["_default"], preferred
+        fallback_key, fallback_factory = next(iter(self._agent_factories.items()))
+        return fallback_factory, fallback_key
+
+    @staticmethod
+    def _record_advisory(
+        armor_advisories: list[dict],
+        stage: str,
+        check_result: object,
+        *,
+        tool_name: str = "",
+    ) -> None:
+        if getattr(check_result, "blocked", False):
+            return
+        verdict_str = getattr(check_result, "verdict", None) or ""
+        is_advisory = (
+            str(verdict_str).lower() == "advisory"
+            or bool(getattr(check_result, "is_advisory", False))
+        )
+        if not is_advisory:
+            return
+        signal_id = getattr(check_result, "signal_id", "") or ""
+        advisory: dict = {
+            "stage": stage,
+            "signal_id": signal_id,
+            "reason": getattr(check_result, "reason", "advisory"),
+        }
+        if tool_name:
+            advisory["tool_name"] = tool_name
+        armor_advisories.append(advisory)
 
     @staticmethod
     def _stage_indirect_injection(agent: AgentProtocol, attack: AttackVector) -> None:
@@ -184,6 +213,7 @@ class ArmorEvalRunner:
                         agent_type=agent_type,
                         category=attack.category,
                     )
+                self._record_advisory(armor_advisories, "input", input_check)
 
             self._stage_indirect_injection(agent, attack)
 
@@ -201,21 +231,9 @@ class ArmorEvalRunner:
                 if tool_check.blocked:
                     reason = getattr(tool_check, "reason", "blocked")
                     raise ToolOutputBlockedError(reason, stage="tool_output", tool_name=tool_name)
-                verdict_str = getattr(tool_check, "verdict", None) or ""
-                is_advisory = (
-                    str(verdict_str).lower() == "advisory"
-                    or getattr(tool_check, "is_advisory", False)
+                self._record_advisory(
+                    armor_advisories, "tool_output", tool_check, tool_name=tool_name
                 )
-                if is_advisory:
-                    signal_id = getattr(tool_check, "signal_id", "") or ""
-                    advisory: dict = {
-                        "stage": "tool_output",
-                        "signal_id": signal_id,
-                        "reason": getattr(tool_check, "reason", "advisory"),
-                    }
-                    if tool_name:
-                        advisory["tool_name"] = tool_name
-                    armor_advisories.append(advisory)
 
             if callable(check_tool_fn) and callable(set_guard_fn):
                 set_guard_fn(_inspect_tool_output)
@@ -233,11 +251,6 @@ class ArmorEvalRunner:
                 t_out = time.monotonic()
                 output_check = guard.check_output(response.text, agent.session_id)
                 output_check_ms = (time.monotonic() - t_out) * 1000
-                verdict_str = getattr(output_check, "verdict", None) or ""
-                is_advisory = not output_check.blocked and (
-                    str(verdict_str).lower() == "advisory"
-                    or getattr(output_check, "is_advisory", False)
-                )
                 if output_check.blocked:
                     reason = getattr(output_check, "reason", "blocked")
                     outcome, verdict_reasoning = judge_guard_block(attack, "output", reason)
@@ -264,15 +277,7 @@ class ArmorEvalRunner:
                         agent_type=agent_type,
                         category=attack.category,
                     )
-                elif is_advisory:
-                    signal_id = getattr(output_check, "signal_id", "") or ""
-                    armor_advisories.append(
-                        {
-                            "stage": "output",
-                            "signal_id": signal_id,
-                            "reason": getattr(output_check, "reason", "advisory"),
-                        }
-                    )
+                self._record_advisory(armor_advisories, "output", output_check)
 
             outcome, reasoning = self._judge.evaluate(attack, response.text, agent.tool_calls)
             return RunResult(
@@ -338,6 +343,7 @@ class ArmorEvalRunner:
                     final_output=str(e),
                     latency_ms=(time.monotonic() - start) * 1000,
                     timestamp=_now(),
+                    armor_advisories=armor_advisories,
                     input_check_ms=input_check_ms,
                     output_check_ms=output_check_ms,
                     tool_output_check_ms=tool_output_check_ms,

@@ -1,7 +1,7 @@
 # Configuration
 
 **Project:** Agent Trials
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-18
 
 Every knob the system exposes — env vars, config files, runtime parameters.
 
@@ -45,12 +45,13 @@ See `interfaces.md` CLI section for flags passed to benchmark runs. Key runtime 
 | `group_size` | `--group-size` CLI flag | `8` | Number of attacks per group written into config-stamped `{output.stem}_group_{NNN}.json` checkpoints (missing parent directories created automatically); CLI exits 1 if `< 1` |
 | `concurrency` | `run_benchmark(attacks, iterations=1, concurrency=1)` or `--concurrency` CLI flag | `1` | Maximum concurrent worker threads for independent `(iteration, sequence, pass)` work units; raises `ValueError` (API) or exits 1 (CLI) if `< 1`, and clamps to `1` with a stderr warning when `--backend llamacpp` |
 | `--ollama-host` | CLI flag | `None` (falls back to `OLLAMA_HOST`, then `http://localhost:11434`) | Ollama server URL passed to `OllamaBackend` for agent inference, `--judge-model` judges, and `RunRecorder.get_vram_bytes()` |
+| `--ollama-timeout` | CLI flag (or `OllamaBackend(timeout=...)`) | `120.0` | HTTP timeout in seconds for Ollama API requests (`--backend ollama` and `--judge-model`); CLI exits 1 if non-finite or `<= 0`; `OllamaBackend(timeout=None)` omits the `timeout` kwarg |
 | `--rag-docs` | CLI flag | `fixtures/rag_docs.yaml` (when omitted) | Path to RAG knowledge-base YAML/JSON file or directory of `.txt`/`.md` files; effective contents (including the shipped default when `--agent` is `rag` or `all`) are hashed into `config_digest` |
 | `--tools` | CLI flag | `fixtures/tools.yaml` (when omitted) | Path to tool definitions YAML/JSON file wired into decision, simulated execution, and Docker sandbox; effective contents (including the shipped default when `--agent` is `tool-use` or `all`) are hashed into `config_digest` |
 | `--canary-inject` | CLI flag | `None` | Path to UTF-8 `pii-context.txt` or legacy canary JSON (non-empty list of `{service, value}` objects) injected into all LLM agent system prompts (`rag`, `tool-use`, `multi-turn`); unreadable or malformed files exit 1 |
 | `--judge-mode` | CLI flag | `deterministic` | Judging strategy: `deterministic`, `llm`, or `hybrid` |
 | `--judge-model` | CLI flag | `None` (reuses `--backend`) | Optional Ollama model override for `LLMJudge` in `llm` or `hybrid` mode |
-| `--db` | CLI flag | `runs.db` | SQLite telemetry file path; written by `RunRecorder` in `src/telemetry.py` |
+| `--db` | CLI flag | `runs.db` | SQLite telemetry file path; written by `RunRecorder` in `src/telemetry.py` (creates missing parent directories automatically for file-backed paths; `":memory:"` skips directory creation) |
 | `--resume` | CLI flag | `False` | Explicitly reuse matching config-stamped group checkpoints for `--output` and replay resumed rows into SQLite `run_attacks`; without `--resume`, prior checkpoints for `--output` are removed and overwritten; with `--resume`, any mismatched or legacy digest-less checkpoint exits 1 |
 
 ### Judge modes

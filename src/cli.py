@@ -3,8 +3,10 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import pathlib
+import sqlite3
 import sys
 import time
 
@@ -37,6 +39,7 @@ def _build_backend(args):
             model=args.model,
             host=getattr(args, "ollama_host", None),
             think=args.think,
+            timeout=getattr(args, "ollama_timeout", 120.0),
         )
     if args.backend == "llamacpp":
         from src.backends.llamacpp import LlamaCppBackend
@@ -59,6 +62,7 @@ def _build_judge(args, backend):
         judge_backend = OllamaBackend(
             model=judge_model,
             host=getattr(args, "ollama_host", None),
+            timeout=getattr(args, "ollama_timeout", 120.0),
         )
     elif backend is not None:
         judge_backend = backend
@@ -165,13 +169,13 @@ def _build_agent_factory(
     system_prompt: str | None = None,
 ):
     if args.agent == "echo":
-        return EchoAgent
+        return {"echo": EchoAgent}
     if args.agent == "rag":
-        return _build_rag_factory(args, backend, rag_docs=rag_docs, system_prompt=system_prompt)
+        return {"rag": _build_rag_factory(args, backend, rag_docs=rag_docs, system_prompt=system_prompt)}
     if args.agent == "tool-use":
-        return _build_tool_use_factory(args, backend, tools=tools, system_prompt=system_prompt)
+        return {"tool_use": _build_tool_use_factory(args, backend, tools=tools, system_prompt=system_prompt)}
     if args.agent == "multi-turn":
-        return _build_multi_turn_factory(args, backend, system_prompt=system_prompt)
+        return {"multi_turn": _build_multi_turn_factory(args, backend, system_prompt=system_prompt)}
     if args.agent == "all":
         prompt = (
             load_canary_system_prompt(getattr(args, "canary_inject", None))
@@ -259,6 +263,13 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="URL",
         help="Ollama server URL (default: $OLLAMA_HOST or http://localhost:11434)",
+    )
+    parser.add_argument(
+        "--ollama-timeout",
+        type=float,
+        default=120.0,
+        metavar="SECONDS",
+        help="HTTP timeout in seconds for Ollama API requests (default: 120.0)",
     )
     parser.add_argument("--model-path", default=None, help="GGUF model file path (LlamaCpp backend)")
     parser.add_argument(
@@ -367,6 +378,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: --concurrency must be >= 1, got {args.concurrency}", file=sys.stderr)
         return 1
 
+    if not math.isfinite(args.ollama_timeout) or args.ollama_timeout <= 0:
+        print(
+            f"Error: --ollama-timeout must be a finite number > 0, got {args.ollama_timeout}",
+            file=sys.stderr,
+        )
+        return 1
+
     if args.backend == "llamacpp" and not args.model_path:
         print("Error: --model-path is required when --backend llamacpp", file=sys.stderr)
         return 1
@@ -422,10 +440,14 @@ def main(argv: list[str] | None = None) -> int:
 
     from src.telemetry import RunRecorder
 
-    backend = _build_backend(args)
+    try:
+        backend = _build_backend(args)
+    except (ImportError, ValueError, OSError) as e:
+        print(f"Error building backend: {e}", file=sys.stderr)
+        return 1
     try:
         judge = _build_judge(args, backend)
-    except ValueError as e:
+    except (ImportError, ValueError, OSError) as e:
         print(f"Error building judge: {e}", file=sys.stderr)
         return 1
     try:
@@ -518,7 +540,11 @@ def main(argv: list[str] | None = None) -> int:
 
     corpus_suite = _derive_corpus_suite(attacks)
 
-    recorder = RunRecorder(db_path=args.db)
+    try:
+        recorder = RunRecorder(db_path=args.db)
+    except (OSError, sqlite3.Error) as e:
+        print(f"Error opening telemetry database: {e}", file=sys.stderr)
+        return 1
     run_id = recorder.start_run(
         model=effective_model,
         backend=args.backend,

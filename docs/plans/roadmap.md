@@ -7,7 +7,7 @@
 
 ### v1.10: Final polish and edge-case hardening (Tasks 056 to 058)
 
-- [ ] Task 056: Harden CLI startup `ImportError` / `--db` dir creation, single-agent `agent_type`, input-stage advisories, and `--ollama-timeout`
+- [x] Task 056: Harden CLI startup `ImportError` / `--db` dir creation, single-agent `agent_type`, input-stage advisories, and `--ollama-timeout`
 - [x] Task 057: Polish lower sections of `README.md`, fix Streamlit `st.dataframe` deprecation, and remove remaining `Makefile` em dashes
 - [ ] Task 058: Run `ruff format` across the codebase and enforce `ruff format --check` in `make lint` and CI
 
