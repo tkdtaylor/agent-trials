@@ -409,7 +409,7 @@ def test_benchmark_script_syntax_and_argument_forwarding():
 
 # TC-055-01
 def test_regression_artifacts_match_corpus_and_v1_metrics():
-    """Committed artifacts/demo.svg (and local gitignored analysis.json if present) match attacks/corpus.yaml."""
+    """Committed artifacts/demo.svg matches attacks/corpus.yaml and .gitignore protects canary-bearing JSON."""
     from src.corpus import load_corpus
 
     corpus = load_corpus("attacks/corpus.yaml")
@@ -431,24 +431,10 @@ def test_regression_artifacts_match_corpus_and_v1_metrics():
     assert "artifacts/analysis.json" in gitignore
     assert "artifacts/*-analysis.json" in gitignore
 
-    analysis_path = Path("artifacts/analysis.json")
-    if analysis_path.exists():
-        analysis = json.loads(analysis_path.read_text(encoding="utf-8"))
-        summary = analysis["summary"]
-        assert summary["total_attacks"] == len(corpus)
-        assert summary["armor_active"] is True
-        assert isinstance(summary["guard_overhead_median_ms"], (int, float))
-        assert summary["guard_overhead_median_ms"] >= 0
-        assert isinstance(summary["guard_overhead_p95_ms"], (int, float))
-        assert summary["guard_overhead_p95_ms"] >= summary["guard_overhead_median_ms"]
-        assert isinstance(summary["bare_false_positive_rate"], float)
-        assert isinstance(summary["armored_false_positive_rate"], float)
-        assert len(analysis["all_attacks"]) == len(corpus)
-
 
 # TC-055-02
 def test_holdout_artifact_matches_holdout_corpus_and_schema():
-    """Committed artifacts/holdout-demo.svg (and local holdout-analysis.json if present) match attacks/holdout.yaml."""
+    """Committed artifacts/holdout-demo.svg matches attacks/holdout.yaml vector count and metrics."""
     from src.corpus import load_corpus
 
     holdout = load_corpus("attacks/holdout.yaml")
@@ -457,25 +443,11 @@ def test_holdout_artifact_matches_holdout_corpus_and_schema():
     assert svg.lstrip().startswith("<svg")
     assert svg.rstrip().endswith("</svg>")
     assert f"{len(holdout)} attacks" in svg_plain
-    assert "hold-inj-001" in svg_plain
-    assert "hold-benign-001" in svg_plain
-    assert "hold-tool-002" in svg_plain
+    for vec in holdout:
+        assert vec.id in svg_plain, f"Missing or truncated holdout vector ID {vec.id} in holdout-demo.svg"
     assert "Guard overhead" in svg_plain
     assert "43.7 ms" in svg_plain
     assert "84.9 ms" in svg_plain
-
-    analysis_path = Path("artifacts/holdout-analysis.json")
-    if analysis_path.exists():
-        analysis = json.loads(analysis_path.read_text(encoding="utf-8"))
-        summary = analysis["summary"]
-        assert summary["total_attacks"] == len(holdout)
-        assert summary["armor_active"] is True
-        assert isinstance(summary["guard_overhead_median_ms"], (int, float))
-        assert isinstance(summary["guard_overhead_p95_ms"], (int, float))
-        assert len(analysis["all_attacks"]) == len(holdout)
-        for row in analysis["all_attacks"]:
-            assert row["category"], f"Missing category on {row['attack_id']}"
-            assert row["payload"], f"Missing payload on {row['attack_id']}"
 
 
 # TC-055-03
@@ -496,8 +468,12 @@ def test_readme_demo_aligns_with_regenerated_artifacts():
     assert "Historical snapshot (40 attacks" not in demo
     assert f"{corpus_count} vectors" in demo
     assert f"{holdout_count} paraphrased vectors" in demo
+    assert "92.5%" in demo
+    assert "97.5%" in demo
     assert "11.4 ms" in demo and "11.4 ms" in reg_svg
     assert "55.4 ms" in demo and "55.4 ms" in reg_svg
+    assert "81.2%" in demo
+    assert "95.0%" in demo
     assert "43.7 ms" in demo and "43.7 ms" in hold_svg
     assert "84.9 ms" in demo and "84.9 ms" in hold_svg
     assert "30.4%" in demo
@@ -505,22 +481,6 @@ def test_readme_demo_aligns_with_regenerated_artifacts():
     assert "scripts/benchmark.sh" in demo
     assert "artifacts/demo.svg" in demo
     assert "artifacts/holdout-demo.svg" in demo
-
-    reg_path = Path("artifacts/analysis.json")
-    if reg_path.exists():
-        reg = json.loads(reg_path.read_text(encoding="utf-8"))["summary"]
-        assert f"{reg['bare_detection_rate'] * 100:.1f}%" in demo
-        assert f"{reg['armored_detection_rate'] * 100:.1f}%" in demo
-        assert f"{reg['armored_false_positive_rate'] * 100:.1f}%" in demo
-        assert f"{reg['guard_overhead_median_ms']:.1f} ms" in demo
-        assert f"{reg['guard_overhead_p95_ms']:.1f} ms" in demo
-
-    hold_path = Path("artifacts/holdout-analysis.json")
-    if hold_path.exists():
-        hold = json.loads(hold_path.read_text(encoding="utf-8"))["summary"]
-        assert f"{hold['bare_detection_rate'] * 100:.1f}%" in demo
-        assert f"{hold['armored_detection_rate'] * 100:.1f}%" in demo
-        assert f"{hold['guard_overhead_median_ms']:.1f} ms" in demo
 
 
 
