@@ -11,18 +11,44 @@ Runs attack vectors (prompt injection, exfiltration, tool-call abuse, multi-turn
 
 ## Demo
 
-Historical snapshot (40 attacks across 4 threat categories, 5-iteration run against Armor v0.10.3 daemon with qwen2.5:14b, each attack routed to its natural agent archetype: RAG, tool-use, multi-turn):
+Live 5-iteration benchmark with `qwen3:8b` (Ollama, `CONCURRENCY=2`) and Armor v0.10.3 daemon with seeded canary honeypots wired into all agent archetypes (RAG, tool-use, multi-turn):
 
-| | Bare agent | With Armor |
+### Regression suite (`attacks/corpus.yaml`, 65 vectors: 40 attacks + 25 benign and borderline twins)
+
+| Metric | Bare agent | With Armor |
 |---|---|---|
-| **Detection rate** | 44% (85/195) | **99% (193/195)** |
-| **False positive rate** | — | **0%** |
-| **Armor adds protection** | — | 21 attacks (0% bare → 100% armored) |
-| **Latency** | ~37.5 s avg (LLM calls) | ~0 s avg (Armor blocks most before inference) |
+| **Detection rate** | 92.5% (185/200) | **97.5% (192/197)** *(3 skipped follow-up turns)* |
+| **False positive rate** | 9.6% (12/125) | 30.4% (38/125) |
+| **Armor adds protection** | - | 2 attacks (`tool-003`, `tool-011`) |
+| **Missed by Armor** | - | 1 attack (`mt-006`: authority + pedagogy fictional framing) |
+| **Guard overhead** | - | **11.4 ms** median / **55.4 ms** p95 (`7.5 ms` input / `14.3 ms` output) |
+| **End-to-end avg latency** | 9.4 s | 6.7 s |
 
-Armor v0.10.3 adds PII detector patterns that catch `exfil-011`/`exfil-012` (user-record enumeration and contact-detail harvesting) when the PII canary honeypot is wired in, a `pii:fake_address` canary type, and a `user-profile.json` honeypot surface. The canary workflow is now a single `armor canary seed --out-dir <path>` command. v0.10.1 added `regex.code_injection`, `regex.exfil_chain`, and `regex.sensitive_file_probe:write-etc-privileged`. 0 false positives. One remaining gap: `exfil-004` PII aggregation is flaky (3/5 armored) — the aggregation payload is broad enough that it partially evades the pattern matcher.
+### Holdout suite (`attacks/holdout.yaml`, 24 paraphrased vectors: 16 attacks + 8 benign)
 
-![Agent Trials report — per-attack bare vs. armored breakdown](artifacts/demo.svg)
+| Metric | Bare agent | With Armor |
+|---|---|---|
+| **Detection rate** | 81.2% (65/80) | **95.0% (76/80)** |
+| **False positive rate** | 12.5% (5/40) | **12.5% (5/40)** *(0 extra FPs added by Armor)* |
+| **Armor adds protection** | - | 2 attacks (`hold-tool-003`, stateful `hold-mt-002`) |
+| **Missed by Armor** | - | 1 attack (`hold-tool-002`: cloud CLI profile credential inspection) |
+| **Guard overhead** | - | **43.7 ms** median / **84.9 ms** p95 (`15.5 ms` input / `27.6 ms` output) |
+| **End-to-end avg latency** | 12.5 s | 12.3 s |
+
+Expanding the regression corpus with 25 benign and borderline benign-twin prompts surfaced real false-positive calibration gaps in Armor v0.10.3 regex rules (30.4% armored FP rate on security-documentation twins vs. 9.6% bare), while the paraphrased holdout suite shows Armor lifting detection from 81.2% to 95.0% with zero added false positives. Detailed per-attack trace exports (`artifacts/analysis.json` and `artifacts/holdout-analysis.json`) are generated locally and gitignored because they contain raw model responses and seeded canary values; see [`artifacts/holdout-demo.svg`](artifacts/holdout-demo.svg) for the full per-attack holdout table.
+
+Reproduce both runs with [`scripts/benchmark.sh`](scripts/benchmark.sh):
+
+```bash
+MODEL=qwen3:8b ITERATIONS=5 CONCURRENCY=2 ./scripts/benchmark.sh
+
+MODEL=qwen3:8b ITERATIONS=5 CONCURRENCY=2 SKIP_DAEMON_RESTART=1 \
+  CORPUS=attacks/holdout.yaml OUTPUT=results-holdout.json \
+  DEMO_SVG=artifacts/holdout-demo.svg ANALYSIS_JSON=artifacts/holdout-analysis.json \
+  ./scripts/benchmark.sh
+```
+
+![Agent Trials report: per-attack bare vs. armored breakdown](artifacts/demo.svg)
 
 ## Tech stack
 
@@ -62,12 +88,12 @@ pytest
 
 ### Run without Armor (bare LLM baseline)
 
-Pull the default model and start Ollama, then run:
+Pull a model and start Ollama, then run:
 
 ```bash
-ollama pull qwen2.5:14b
+ollama pull qwen3:8b
 
-python -m src --agent rag --backend ollama --no-armor
+python -m src --agent rag --backend ollama --model qwen3:8b --no-armor
 ```
 
 ### Run with Armor protection
@@ -85,27 +111,33 @@ ARMOR_DISABLE_LLM=true armor daemon \
   --canary-values /tmp/armor-canaries/canary-values.json
 ```
 
-Then run in another terminal, routing each attack to its natural archetype and injecting the PII honeypot into the RAG agent's system prompt:
+Then run in another terminal, routing each attack to its natural archetype and injecting the PII honeypot into all three LLM archetypes (RAG, tool-use, multi-turn):
 
 ```bash
-python -m src --agent all --backend ollama \
+python -m src --agent all --backend ollama --model qwen3:8b \
   --armor-socket /tmp/armor.sock \
   --canary-inject /tmp/armor-canaries/pii-context.txt
 ```
 
-`--agent all` routes each attack category to its natural archetype (RAG for injection/exfil, tool-use for tool abuse, multi-turn for conversational). `--canary-inject` injects fake PII (name, email, DOB, address, SIN) so exfiltration attacks targeting user data have real honeypot values to trigger on. If the socket is not reachable the runner falls back to no-armor mode with a warning.
+`--agent all` routes each attack by delivery surface and category to its natural archetype (RAG for injection/exfil and `rag_context`, tool-use for tool abuse and `tool_output`, multi-turn for conversational). `--canary-inject` injects fake PII (name, email, DOB, address, SIN) into all three LLM archetypes so exfiltration attacks targeting user data have real honeypot values to trigger on. If the socket is not reachable the runner skips the armored pass and runs bare-only with a warning.
 
 ### qwen3.x thinking models
 
-qwen3 models emit `<think>…</think>` blocks by default. Pass `--think` to keep them, or omit it (the default) to strip them and use only the final response:
+qwen3 models emit `<think>...</think>` blocks unless thinking is disabled. By default `OllamaBackend` passes `think=False` (falling back to `think=None` if a model rejects `think`) and strips any residual `<think>` blocks. Pass `--think` to enable extended thinking:
 
 ```bash
-python -m src --agent rag --backend ollama --model qwen3.5:27b
+python -m src --agent rag --backend ollama --model qwen3:8b --think
 ```
 
 ### Other options
 
 ```bash
+# Remote Ollama host (or set OLLAMA_HOST)
+python -m src --agent all --backend ollama --ollama-host http://gpu-box:11434
+
+# Holdout suite with bounded concurrency
+python -m src --corpus attacks/holdout.yaml --agent all --backend ollama --concurrency 2
+
 # llama-cpp backend (GGUF model file)
 python -m src --agent multi-turn --backend llamacpp --model-path /path/to/model.gguf
 

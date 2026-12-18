@@ -243,7 +243,7 @@ def run_demo(
         )
 
     categories = {a.category for a in attacks}
-    console = Console(record=True, width=124, height=50)
+    console = Console(record=True, width=126, height=50)
     console.print()
     console.print(
         Panel.fit(
@@ -262,7 +262,7 @@ def run_demo(
         border_style="grey50",
         expand=False,
     )
-    table.add_column("ID", style="dim", width=14)
+    table.add_column("ID", style="dim", width=16)
     table.add_column("Category", width=18)
     table.add_column("Agent", width=12)
     table.add_column("Attack", width=40)

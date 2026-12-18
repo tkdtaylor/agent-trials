@@ -46,9 +46,13 @@ echo "  demo_svg:    $DEMO_SVG"
 echo "  analysis:    $ANALYSIS_JSON"
 echo ""
 
-# 1. Seed canary honeypot
-echo "-> Seeding canary honeypot to $CANARY_DIR ..."
-armor canary seed --out-dir "$CANARY_DIR"
+# 1. Seed canary honeypot (skip when reusing an already-seeded daemon)
+if [ "$SKIP_DAEMON_RESTART" = "0" ] || [ ! -f "$CANARY_DIR/pii-context.txt" ]; then
+    echo "-> Seeding canary honeypot to $CANARY_DIR ..."
+    armor canary seed --out-dir "$CANARY_DIR"
+else
+    echo "-> Reusing existing canary honeypot in $CANARY_DIR ..."
+fi
 
 # 2. Restart daemon with canary values so PII detection is active
 if [ "$SKIP_DAEMON_RESTART" = "0" ]; then
@@ -58,10 +62,12 @@ if [ "$SKIP_DAEMON_RESTART" = "0" ]; then
         kill "$pid"
         sleep 1
     fi
+    ARMOR_LOG="${ARMOR_LOG:-/tmp/armor-daemon.log}"
     ARMOR_DISABLE_LLM=true armor daemon \
         --socket "$ARMOR_SOCKET" \
         --db "$ARMOR_DB" \
-        --canary-values "$CANARY_DIR/canary-values.json" &
+        --canary-values "$CANARY_DIR/canary-values.json" \
+        </dev/null >"$ARMOR_LOG" 2>&1 &
 
     # Wait up to 10 s for the daemon to come up
     ready=0

@@ -6,9 +6,10 @@ docs/agent-rules.md
 .env
 *.env
 
-# Runtime benchmark output — contains canary values and agent response traces
+# Runtime benchmark output - contains canary values and agent response traces
 results.json
 artifacts/analysis.json
+artifacts/*-analysis.json
 runs.db
 
 # Local model symlink / GGUF files
