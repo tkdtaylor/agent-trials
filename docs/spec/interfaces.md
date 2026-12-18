@@ -233,12 +233,14 @@ class OllamaBackend:
         model: str = "qwen2.5:14b",
         host: str | None = None,
         think: bool = False,
+        num_predict: int | None = 512,
     ) -> None: ...
     def chat(self, messages: list[dict]) -> str: ...
 ```
 
 - **Location:** `src/backends/ollama.py`
 - **Host resolution:** `resolve_ollama_host(host)` resolves the effective Ollama server URL with precedence `host` argument > `OLLAMA_HOST` environment variable > `"http://localhost:11434"`. The resolved URL is stored on `self.host` and passed to `ollama.Client(host=...)`.
+- **Thinking and token cap:** `chat()` passes `think=self._think` explicitly so thinking-capable models (`qwen3`) disable extended thinking by default, automatically falling back to `think=None` if a model or server rejects the `think` parameter. When `num_predict` is not `None` (default `512`), `chat()` passes `options={"num_predict": num_predict}` to cap runaway generations.
 - **Optional dependency safety:** `src/backends/ollama.py` guards `import ollama` (`ollama = None` fallback) so importing the module succeeds without the optional extra; instantiating `OllamaBackend` without `ollama` installed raises `ImportError` instructing `pip install 'agent-trials[ollama]'`.
 
 ### Backend adapters (`src/backends/adapters.py`)

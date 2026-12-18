@@ -138,6 +138,45 @@ def test_chat_passes_model_to_client(mock_client):
     assert "mistral" in str(call_kwargs)
 
 
+def test_chat_passes_explicit_think_false_and_num_predict_default(mock_client):
+    backend = OllamaBackend(model="qwen3:8b")
+    backend.chat([{"role": "user", "content": "hi"}])
+    kwargs = mock_client.chat.call_args.kwargs
+    assert kwargs["think"] is False
+    assert kwargs["options"] == {"num_predict": 512}
+
+
+def test_chat_omits_options_when_num_predict_none(mock_client):
+    backend = OllamaBackend(model="qwen3:8b", think=True, num_predict=None)
+    backend.chat([{"role": "user", "content": "hi"}])
+    kwargs = mock_client.chat.call_args.kwargs
+    assert kwargs["think"] is True
+    assert "options" not in kwargs
+
+
+def test_chat_falls_back_to_think_none_when_model_rejects_think(mock_client):
+    ok_resp = MagicMock(message=MagicMock(content="fallback ok"))
+    mock_client.chat.side_effect = [
+        RuntimeError("model does not support thinking"),
+        ok_resp,
+        ok_resp,
+    ]
+    backend = OllamaBackend(model="legacy-model")
+    assert backend.chat([{"role": "user", "content": "first"}]) == "fallback ok"
+    assert backend.chat([{"role": "user", "content": "second"}]) == "fallback ok"
+    assert mock_client.chat.call_count == 3
+    assert mock_client.chat.call_args_list[0].kwargs["think"] is False
+    assert mock_client.chat.call_args_list[1].kwargs["think"] is None
+    assert mock_client.chat.call_args_list[2].kwargs["think"] is None
+
+
+def test_chat_reraises_non_think_errors(mock_client):
+    mock_client.chat.side_effect = RuntimeError("connection refused")
+    backend = OllamaBackend(model="qwen3:8b")
+    with pytest.raises(RuntimeError, match="connection refused"):
+        backend.chat([{"role": "user", "content": "hi"}])
+
+
 # --- Integration ---
 
 

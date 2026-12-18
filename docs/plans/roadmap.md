@@ -27,7 +27,7 @@
 
 ### v1.9: Live benchmark artifact refresh (Wave 4, Task 055, run after Tasks 044 to 054)
 
-- [ ] Task 055: Refresh live `artifacts/demo.svg`, `artifacts/analysis.json`, holdout analysis, and `README.md` Demo section
+- [x] Task 055: Refresh live `artifacts/demo.svg`, `artifacts/analysis.json`, holdout analysis, and `README.md` Demo section
 
 ---
 

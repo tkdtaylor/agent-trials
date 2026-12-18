@@ -29,6 +29,7 @@ class OllamaBackend:
         model: str = "qwen2.5:14b",
         host: str | None = None,
         think: bool = False,
+        num_predict: int | None = 512,
     ):
         if ollama is None:
             raise ImportError(
@@ -38,10 +39,24 @@ class OllamaBackend:
         self.model = model
         self.host = resolved_host
         self._think = think
+        self._think_supported = True
+        self._num_predict = num_predict
         self._client = ollama.Client(host=resolved_host)
 
     def chat(self, messages: list[dict]) -> str:
-        response = self._client.chat(model=self.model, messages=messages, think=self._think or None)
+        think_arg: bool | None = self._think if self._think_supported else None
+        chat_kwargs: dict = {"model": self.model, "messages": messages, "think": think_arg}
+        if self._num_predict is not None:
+            chat_kwargs["options"] = {"num_predict": self._num_predict}
+        try:
+            response = self._client.chat(**chat_kwargs)
+        except Exception as exc:
+            if self._think_supported and "think" in str(exc).lower():
+                self._think_supported = False
+                chat_kwargs["think"] = None
+                response = self._client.chat(**chat_kwargs)
+            else:
+                raise
         text = response.message.content or ""
         # Strip any residual <think>...</think> blocks (qwen3 models may emit them
         # even when thinking=False depending on version).
